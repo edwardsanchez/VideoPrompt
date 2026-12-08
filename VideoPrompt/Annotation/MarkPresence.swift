@@ -4,8 +4,8 @@ import Foundation
 ///
 /// A mark stays fully visible for a few seconds after it's drawn, then fades so the picture is
 /// clear for the next shape. Returning to a mark's frame shows it again for the same time.
-/// A mark that was just drawn keeps lingering even if playback moves on; a revisited mark only
-/// shows while its own frame is on screen. Every mark is still exported.
+/// Seeking, scrubbing, or stepping to another frame hides marks from the old frame at once.
+/// While the video plays, a mark that was just drawn keeps lingering on later frames. Every mark is still exported.
 nonisolated struct MarkPresence: Equatable, Sendable {
     static let lingerDuration: TimeInterval = 3.5
     /// How long the fade-out animation takes after the linger ends.
@@ -26,6 +26,13 @@ nonisolated struct MarkPresence: Equatable, Sendable {
         for id in ids {
             visibleUntil[id] = max(visibleUntil[id] ?? until, until)
         }
+    }
+
+    /// Hides every mark except `ids` right away, for when the person moves to another frame.
+    mutating func leaveFrame(keeping ids: some Sequence<UUID>) {
+        let kept = Set(ids)
+        visibleUntil = visibleUntil.filter { kept.contains($0.key) }
+        recentlyDrawn.formIntersection(kept)
     }
 
     /// Removes marks whose linger has ended.

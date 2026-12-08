@@ -70,17 +70,17 @@ struct FeedbackCommands: Commands {
 
             Divider()
 
-            Section("Annotation Tool") {
-                ForEach(Array(AnnotationTool.allCases.enumerated()), id: \.element) { offset, tool in
+            Section("Drag Tool") {
+                ForEach(AnnotationTool.allCases) { tool in
                     Toggle(
-                        "\(tool.title) — \(tool.gestureDescription)",
+                        "\(tool.title) Tool",
                         isOn: Binding(
                             get: { window?.selectedTool == tool },
-                            set: { if $0 { window?.selectedTool = tool } }
+                            set: { if $0 { window?.selectTool(tool) } }
                         )
                     )
-                    .keyboardShortcut(KeyEquivalent(Character(String(offset + 1))), modifiers: .command)
-                    .disabled(window == nil)
+                    .keyboardShortcut(KeyEquivalent(tool.shortcutKey), modifiers: [])
+                    .disabled(window?.canAnnotate != true)
                 }
             }
 

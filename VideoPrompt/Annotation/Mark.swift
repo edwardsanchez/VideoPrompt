@@ -29,8 +29,8 @@ nonisolated struct NormalizedRect: Sendable, Equatable, Hashable, Codable {
     }
 }
 
+/// The shape a drag on the video draws. A click without dragging always places a point.
 nonisolated enum AnnotationTool: String, Sendable, CaseIterable, Identifiable, Codable {
-    case point
     case rectangle
     case arrow
 
@@ -38,7 +38,6 @@ nonisolated enum AnnotationTool: String, Sendable, CaseIterable, Identifiable, C
 
     var title: String {
         switch self {
-        case .point: "Point"
         case .rectangle: "Rectangle"
         case .arrow: "Arrow"
         }
@@ -46,17 +45,23 @@ nonisolated enum AnnotationTool: String, Sendable, CaseIterable, Identifiable, C
 
     var systemImage: String {
         switch self {
-        case .point: "smallcircle.filled.circle"
         case .rectangle: "rectangle.dashed"
         case .arrow: "arrow.up.right"
         }
     }
 
+    /// The key that selects this tool while recording.
+    var shortcutKey: Character {
+        switch self {
+        case .rectangle: "s"
+        case .arrow: "a"
+        }
+    }
+
     var gestureDescription: String {
         switch self {
-        case .point: "Click the video"
-        case .rectangle: "Hold S and drag"
-        case .arrow: "Hold A and drag"
+        case .rectangle: "Press S, then drag"
+        case .arrow: "Press A, then drag"
         }
     }
 }
@@ -67,11 +72,12 @@ nonisolated enum MarkShape: Sendable, Equatable {
     /// Origin first, then the destination the arrow points to.
     case arrow(origin: NormalizedPoint, destination: NormalizedPoint)
 
-    var tool: AnnotationTool {
+    /// The exported mark kind.
+    var kind: String {
         switch self {
-        case .point: .point
-        case .rectangle: .rectangle
-        case .arrow: .arrow
+        case .point: "point"
+        case .rectangle: "rectangle"
+        case .arrow: "arrow"
         }
     }
 }

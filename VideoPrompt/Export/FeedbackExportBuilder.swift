@@ -55,7 +55,7 @@ nonisolated enum FeedbackExportBuilder {
             .map { offset, mark in
                 var exported = FeedbackExport.Mark(
                     index: offset,
-                    kind: mark.shape.tool.rawValue,
+                    kind: mark.shape.kind,
                     audioTimeSeconds: round(mark.anchor.recordingTime, places: 3),
                     source: position(mark.anchor.sourceTime)
                 )

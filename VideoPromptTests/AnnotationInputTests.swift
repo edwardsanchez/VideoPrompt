@@ -9,39 +9,36 @@ struct AnnotationInputTests {
     let anchor = MarkAnchor(recordingTime: 1, sourceTime: 2)
     let videoSize = CGSize(width: 400, height: 300)
 
-    @Test("A click commits a point at the mouse-down location")
+    @Test("A click places a point whichever tool is selected")
     func clickMakesPoint() {
-        let draft = DraftMark(tool: .point, anchor: anchor, start: NormalizedPoint(x: 0.2, y: 0.3), current: NormalizedPoint(x: 0.6, y: 0.9))
-        #expect(draft.committedShape(videoSize: videoSize) == .point(NormalizedPoint(x: 0.2, y: 0.3)))
+        for tool in AnnotationTool.allCases {
+            let draft = DraftMark(tool: tool, anchor: anchor, start: NormalizedPoint(x: 0.2, y: 0.3), current: NormalizedPoint(x: 0.2, y: 0.3))
+            #expect(draft.committedShape(videoSize: videoSize) == .point(NormalizedPoint(x: 0.2, y: 0.3)))
+        }
     }
 
-    @Test("Rectangle drags normalize their corners and ignore tiny drags")
+    @Test("Rectangle drags normalize their corners; a tiny drag is a click")
     func rectangleDrag() {
         var draft = DraftMark(tool: .rectangle, anchor: anchor, start: NormalizedPoint(x: 0.75, y: 0.5), current: NormalizedPoint(x: 0.25, y: 0.25))
         #expect(draft.committedShape(videoSize: videoSize) == .rectangle(NormalizedRect(x: 0.25, y: 0.25, width: 0.5, height: 0.25)))
 
         draft.current = NormalizedPoint(x: 0.755, y: 0.505)
-        #expect(draft.committedShape(videoSize: videoSize) == nil)
+        #expect(draft.committedShape(videoSize: videoSize) == .point(NormalizedPoint(x: 0.75, y: 0.5)))
     }
 
-    @Test("Arrow drags keep origin then destination")
+    @Test("Arrow drags keep origin then destination; a tiny drag is a click")
     func arrowDrag() {
         var draft = DraftMark(tool: .arrow, anchor: anchor, start: NormalizedPoint(x: 0.9, y: 0.1), current: NormalizedPoint(x: 0.1, y: 0.8))
         #expect(draft.committedShape(videoSize: videoSize) == .arrow(origin: NormalizedPoint(x: 0.9, y: 0.1), destination: NormalizedPoint(x: 0.1, y: 0.8)))
 
         draft.current = NormalizedPoint(x: 0.9025, y: 0.1)
-        #expect(draft.committedShape(videoSize: videoSize) == nil)
+        #expect(draft.committedShape(videoSize: videoSize) == .point(NormalizedPoint(x: 0.9, y: 0.1)))
     }
 
-    @Test("S and A select rectangle and arrow; modifiers and text editing are left alone")
-    func keyBindings() {
-        #expect(AnnotationKeyBinding.tool(characters: "s", modifiers: [], isEditingText: false) == .rectangle)
-        #expect(AnnotationKeyBinding.tool(characters: "S", modifiers: [.shift], isEditingText: false) == .rectangle)
-        #expect(AnnotationKeyBinding.tool(characters: "a", modifiers: [.capsLock], isEditingText: false) == .arrow)
-        #expect(AnnotationKeyBinding.tool(characters: "a", modifiers: [], isEditingText: true) == nil)
-        #expect(AnnotationKeyBinding.tool(characters: "s", modifiers: [.command], isEditingText: false) == nil)
-        #expect(AnnotationKeyBinding.tool(characters: "a", modifiers: [.option], isEditingText: false) == nil)
-        #expect(AnnotationKeyBinding.tool(characters: "d", modifiers: [], isEditingText: false) == nil)
+    @Test("S selects rectangles and A selects arrows")
+    func shortcutKeys() {
+        #expect(AnnotationTool.rectangle.shortcutKey == "s")
+        #expect(AnnotationTool.arrow.shortcutKey == "a")
     }
 }
 
@@ -88,17 +85,17 @@ struct VideoWindowModelTests {
         #expect(model.playback.currentFrameNumber == 61)
     }
 
-    @Test("Held keys override the selected tool")
-    func heldToolOverridesSelection() {
+    @Test("Tools can only be chosen while recording, and the choice sticks")
+    func toolsRequireRecording() async {
         let model = makeModel(recorder: ManualClockRecorder())
         defer { model.close() }
-        model.selectedTool = .point
-        #expect(model.activeTool == .point)
-        model.heldTool = .arrow
-        #expect(model.activeTool == .arrow)
-        model.heldTool = nil
-        model.selectedTool = .rectangle
-        #expect(model.activeTool == .rectangle)
+        #expect(model.selectedTool == .rectangle)
+        model.selectTool(.arrow)
+        #expect(model.selectedTool == .rectangle)
+
+        await model.capture.beginRecording()
+        model.selectTool(.arrow)
+        #expect(model.selectedTool == .arrow)
     }
 
     @Test("Playback changes while recording reach the timeline")
@@ -159,6 +156,19 @@ struct MarkPresenceTests {
         #expect(!presence.isVisible(id, isOnCurrentFrame: false))
         presence.expire(at: later.addingTimeInterval(MarkPresence.lingerDuration))
         #expect(!presence.isVisible(id, isOnCurrentFrame: true))
+    }
+
+    @Test("Moving to another frame hides the old frame's marks at once")
+    func leavingFrameHidesMarks() {
+        var presence = MarkPresence()
+        let drawn = UUID(), other = UUID()
+        presence.didDraw(drawn, at: start)
+        presence.didDraw(other, at: start)
+        presence.leaveFrame(keeping: [other])
+        #expect(!presence.isVisible(drawn, isOnCurrentFrame: false))
+        #expect(!presence.isVisible(drawn, isOnCurrentFrame: true))
+        #expect(presence.isVisible(other, isOnCurrentFrame: true))
+        #expect(presence.nextExpiry == start.addingTimeInterval(MarkPresence.lingerDuration))
     }
 
     @Test("Revealing doesn't shorten a longer linger")

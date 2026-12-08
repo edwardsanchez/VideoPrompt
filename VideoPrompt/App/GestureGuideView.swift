@@ -21,9 +21,21 @@ struct GestureGuideView: View {
             }
 
             VStack(alignment: .leading, spacing: 14) {
-                GestureRow(tool: .point, detail: "Marks a spot on the frame you’re looking at.")
-                GestureRow(tool: .rectangle, detail: "Outlines an area.")
-                GestureRow(tool: .arrow, detail: "Points from where you start to where you let go.")
+                GestureRow(
+                    systemImage: "smallcircle.filled.circle",
+                    gesture: "Click the video",
+                    detail: "Point. Marks a spot on the frame you’re looking at, whichever tool is selected."
+                )
+                GestureRow(
+                    systemImage: AnnotationTool.rectangle.systemImage,
+                    gesture: AnnotationTool.rectangle.gestureDescription,
+                    detail: "Rectangle. Outlines an area. Rectangle is the starting tool."
+                )
+                GestureRow(
+                    systemImage: AnnotationTool.arrow.systemImage,
+                    gesture: AnnotationTool.arrow.gestureDescription,
+                    detail: "Arrow. Points from where you start to where you let go."
+                )
             }
 
             Text("Each mark sticks to the frame on screen when you start the gesture. Play, pause, scrub, and step frames any time. When you stop, VideoPrompt transcribes what you said and saves one JSON file for your coding agent.")
@@ -50,19 +62,20 @@ struct GestureGuideView: View {
 }
 
 private struct GestureRow: View {
-    let tool: AnnotationTool
+    let systemImage: String
+    let gesture: String
     let detail: String
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: tool.systemImage)
+            Image(systemName: systemImage)
                 .font(.title2)
                 .foregroundStyle(MarkRenderer.color)
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(tool.gestureDescription)
+                Text(gesture)
                     .font(.headline)
-                Text("\(tool.title). \(detail)")
+                Text(detail)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

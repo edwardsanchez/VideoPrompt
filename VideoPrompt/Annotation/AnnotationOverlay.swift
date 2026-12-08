@@ -19,7 +19,7 @@ struct AnnotationOverlay: View {
                     .transition(.opacity)
             }
             if let draft {
-                MarkCanvas(shape: draft.previewShape, mapper: mapper, isDraft: true)
+                MarkCanvas(shape: draft.committedShape(videoSize: mapper.videoRect.size), mapper: mapper, isDraft: true)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -34,7 +34,14 @@ struct AnnotationOverlay: View {
             draft = nil
         }
         .onChange(of: model.currentFrameKey) {
-            presence.didReveal(model.visibleMarks.map(\.id), at: .now)
+            let onFrame = model.visibleMarks.map(\.id)
+            if !model.playback.isPlaying || model.playback.isScrubbing {
+                // The person moved the timeline: clear the old frame's marks now.
+                withAnimation(.smooth(duration: 0.25)) {
+                    presence.leaveFrame(keeping: onFrame)
+                }
+            }
+            presence.didReveal(onFrame, at: .now)
         }
         .task(id: presence.nextExpiry) {
             await fadeExpiredMarks()
@@ -43,7 +50,7 @@ struct AnnotationOverlay: View {
         .accessibilityAddTraits(.isImage)
         .accessibilityLabel("Video")
         .accessibilityValue(markCountDescription)
-        .accessibilityHint(model.canAnnotate ? "Click to place a point. Hold S and drag for a rectangle, or A and drag for an arrow." : "")
+        .accessibilityHint(model.canAnnotate ? "Click to place a point. Drag to draw a \(model.selectedTool.title.lowercased()). Press S for rectangles or A for arrows." : "")
         .accessibilityIdentifier("video.surface")
     }
 
@@ -84,7 +91,7 @@ struct AnnotationOverlay: View {
                         isIgnoringGesture = true
                         return
                     }
-                    draft = DraftMark(tool: model.activeTool, anchor: anchor, start: start, current: start)
+                    draft = DraftMark(tool: model.selectedTool, anchor: anchor, start: start, current: start)
                 }
                 draft?.current = mapper.clampedNormalizedPoint(for: value.location)
             }
@@ -95,8 +102,7 @@ struct AnnotationOverlay: View {
                 }
                 guard var finished = draft else { return }
                 finished.current = mapper.clampedNormalizedPoint(for: value.location)
-                if let shape = finished.committedShape(videoSize: mapper.videoRect.size),
-                   let mark = model.commitMark(shape, anchor: finished.anchor) {
+                if let mark = model.commitMark(finished.committedShape(videoSize: mapper.videoRect.size), anchor: finished.anchor) {
                     presence.didDraw(mark.id, at: .now)
                 }
             }
@@ -118,36 +124,27 @@ private struct MarkCanvas: View {
 }
 
 /// A mark being drawn. The tool and anchor are fixed when the gesture begins.
+///
+/// Releasing without dragging places a point whichever tool is selected; a drag draws the tool's shape.
 nonisolated struct DraftMark: Sendable, Equatable {
     var tool: AnnotationTool
     var anchor: MarkAnchor
     var start: NormalizedPoint
     var current: NormalizedPoint
 
-    /// Drags shorter than this, in points, don't make a rectangle or arrow.
+    /// Drags shorter than this, in points, count as a click.
     static let minimumDragLength: Double = 4
 
-    var previewShape: MarkShape {
-        switch tool {
-        case .point: .point(start)
-        case .rectangle: .rectangle(NormalizedRect(corner: start, corner: current))
-        case .arrow: .arrow(origin: start, destination: current)
-        }
-    }
-
-    /// The mark to commit on mouse-up, or `nil` when a rectangle or arrow drag was too small.
-    func committedShape(videoSize: CGSize) -> MarkShape? {
+    /// The mark the gesture makes: drawn live while dragging and committed on mouse-up.
+    func committedShape(videoSize: CGSize) -> MarkShape {
         let dx = (current.x - start.x) * videoSize.width
         let dy = (current.y - start.y) * videoSize.height
+        guard (dx * dx + dy * dy).squareRoot() >= Self.minimumDragLength else { return .point(start) }
         switch tool {
-        case .point:
-            return .point(start)
         case .rectangle:
-            guard abs(dx) >= Self.minimumDragLength, abs(dy) >= Self.minimumDragLength else { return nil }
-            return previewShape
+            return .rectangle(NormalizedRect(corner: start, corner: current))
         case .arrow:
-            guard (dx * dx + dy * dy).squareRoot() >= Self.minimumDragLength else { return nil }
-            return previewShape
+            return .arrow(origin: start, destination: current)
         }
     }
 }

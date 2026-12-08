@@ -40,13 +40,11 @@ struct VideoWindowView: View {
             PlaybackControlsView(playback: model.playback)
         }
         .frame(minWidth: 520, minHeight: 360)
-        .background(AnnotationKeyMonitor(isEnabled: model.capture.isRecording) { tool in
-            model.heldTool = tool
-        })
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 CaptureStatusView(capture: model.capture)
             }
+            .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .primaryAction) {
                 AnnotationToolPicker(model: model)
             }
@@ -68,6 +66,7 @@ struct VideoWindowView: View {
             }
         )
         .fileExporterFilenameLabel("Save Feedback As:")
+        .fileDialogDefaultDirectory(model.source.url.deletingLastPathComponent())
         .fileDialogConfirmationLabel("Save")
         .confirmationDialog(
             "Discard this feedback?",
@@ -111,43 +110,32 @@ private struct VideoStage: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .top) {
-            if let tool = model.heldTool {
-                Label("\(tool.title): drag on the video", systemImage: tool.systemImage)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.regularMaterial, in: .capsule)
-                    .padding(.top, 10)
-                    .allowsHitTesting(false)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            }
-        }
-        .animation(.smooth(duration: 0.2), value: model.heldTool)
         .frame(minHeight: 160)
     }
 }
 
-/// Picks the tool for plain clicks and drags. Holding S or A shows the held tool here too.
+/// Picks the shape a drag draws. Only available while recording.
 struct AnnotationToolPicker: View {
-    @Bindable var model: VideoWindowModel
+    let model: VideoWindowModel
 
     var body: some View {
         Picker(
-            "Annotation Tool",
+            "Drag Tool",
             selection: Binding(
-                get: { model.activeTool },
-                set: { model.selectedTool = $0 }
+                get: { model.selectedTool },
+                set: { model.selectTool($0) }
             )
         ) {
             ForEach(AnnotationTool.allCases) { tool in
                 Label(tool.title, systemImage: tool.systemImage)
-                    .help("\(tool.title): \(tool.gestureDescription)")
+                    .help("\(tool.title) (\(tool.shortcutKey.uppercased()))")
                     .tag(tool)
             }
         }
         .pickerStyle(.segmented)
         .labelStyle(.iconOnly)
-        .help("Annotation tool. Click for a point, hold S and drag for a rectangle, hold A and drag for an arrow.")
+        .disabled(!model.canAnnotate)
+        .help("Drag tool. Click the video for a point; press S then drag for a rectangle, or A then drag for an arrow.")
         .accessibilityIdentifier("toolbar.tool")
     }
 }

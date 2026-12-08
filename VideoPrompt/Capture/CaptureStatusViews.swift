@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The toolbar's Start/Stop Recording button.
+/// The toolbar's Start/Stop Recording button: a red record or stop icon.
 struct RecordButton: View {
     let capture: FeedbackCaptureController
 
@@ -15,8 +15,8 @@ struct RecordButton: View {
                 Label("Start Recording", systemImage: "record.circle")
             }
         }
-        .labelStyle(.titleAndIcon)
-        .tint(capture.isRecording ? .red : nil)
+        .labelStyle(.iconOnly)
+        .foregroundStyle(.red)
         .disabled(!capture.canStartRecording && !capture.canStopRecording)
         .help(capture.isRecording ? "Stop recording and transcribe (⇧⌘R)" : "Record spoken feedback and marks (⇧⌘R)")
         .accessibilityIdentifier("toolbar.record")

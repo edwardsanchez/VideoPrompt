@@ -10,10 +10,9 @@ final class VideoWindowModel {
     let playback: PlaybackController
     let capture: FeedbackCaptureController
 
-    /// The tool a plain click or drag uses. Chosen from the Feedback menu or the toolbar.
-    var selectedTool: AnnotationTool = .point
-    /// A tool held with the keyboard (S for rectangle, A for arrow) while recording.
-    var heldTool: AnnotationTool?
+    /// The shape a drag draws. Chosen with S or A, the Feedback menu, or the toolbar.
+    /// Clicking without dragging always places a point.
+    var selectedTool: AnnotationTool = .rectangle
     /// Shows the discard confirmation for this window.
     var isConfirmingDiscard = false
 
@@ -38,10 +37,13 @@ final class VideoWindowModel {
         }
     }
 
-    /// The tool a gesture starting now will use.
-    var activeTool: AnnotationTool { heldTool ?? selectedTool }
-
     var canAnnotate: Bool { capture.isRecording }
+
+    /// Chooses the drag tool. Tools only apply while recording.
+    func selectTool(_ tool: AnnotationTool) {
+        guard canAnnotate else { return }
+        selectedTool = tool
+    }
 
     /// Marks anchored to the frame currently on screen.
     var visibleMarks: [Mark] {
