@@ -1,32 +1,37 @@
-//
-//  VideoPromptApp.swift
-//  VideoPrompt
-//
-//  Created by Edward Sanchez on 12/7/26.
-//
-
 import SwiftUI
-import SwiftData
 
 @main
 struct VideoPromptApp: App {
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            Item.self,
-        ])
-        let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+    @AppStorage(GestureGuide.hasSeenKey) private var hasSeenGestureGuide = false
 
-        do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
-        } catch {
-            fatalError("Could not create ModelContainer: \(error)")
-        }
-    }()
+    init() {
+        AppDependencies.configureForUITestingIfNeeded()
+    }
 
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        DocumentGroup { document in
+            VideoDocumentView(document: document)
+        } makeReadableDocument: { configuration, _ in
+            VideoDocument(configuration: configuration)
         }
-        .modelContainer(sharedModelContainer)
+        .defaultSize(width: 960, height: 640)
+        .commands {
+            PlaybackCommands()
+            FeedbackCommands()
+            HelpCommands()
+        }
+
+        Window("VideoPrompt Gestures", id: GestureGuide.windowID) {
+            GestureGuideView()
+        }
+        .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
+        .defaultLaunchBehavior(hasSeenGestureGuide ? .suppressed : .presented)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+
+        Settings {
+            SettingsView()
+        }
     }
 }

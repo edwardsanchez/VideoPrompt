@@ -1,0 +1,381 @@
+import CoreMedia
+import Foundation
+import Testing
+@testable import VideoPrompt
+
+// MARK: - Fixtures
+
+/// A recorder whose clock the test controls. Stopping writes a tiny placeholder file.
+@MainActor
+final class ManualClockRecorder: AudioRecording {
+    var permissionGranted = true
+    var currentTime: Double = 0
+    private(set) var isRecording = false
+    private(set) var recordedFiles: [URL] = []
+
+    func requestPermission() async -> Bool { permissionGranted }
+
+    func start() throws(AudioRecordingError) {
+        isRecording = true
+        currentTime = 0
+    }
+
+    func stop() throws(AudioRecordingError) -> RecordedAudio {
+        guard isRecording else { throw .notRecording }
+        isRecording = false
+        let url = CaptureStorage.newAudioURL()
+        FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: Data([0, 1, 2, 3]))
+        recordedFiles.append(url)
+        return RecordedAudio(url: url, duration: currentTime)
+    }
+
+    func cancel() {
+        isRecording = false
+    }
+}
+
+/// Returns whatever the test sets, so both provider shapes can be exercised deterministically.
+@MainActor
+final class StubTranscription: TranscriptionServiceFactory {
+    var result: Result<TranscriptionOutput, StubTranscriptionError>
+    private(set) var requestedAudio: [RecordedAudio] = []
+
+    init(_ result: Result<TranscriptionOutput, StubTranscriptionError>) {
+        self.result = result
+    }
+
+    func makeService() throws -> any TranscriptionService {
+        Service(result: result) { [weak self] audio in self?.requestedAudio.append(audio) }
+    }
+
+    struct Service: TranscriptionService {
+        let result: Result<TranscriptionOutput, StubTranscriptionError>
+        let onRequest: @MainActor @Sendable (RecordedAudio) -> Void
+
+        func transcribe(_ audio: RecordedAudio) async throws -> TranscriptionOutput {
+            await onRequest(audio)
+            return try result.get()
+        }
+    }
+}
+
+struct StubTranscriptionError: LocalizedError, Equatable {
+    var errorDescription: String? { "The fixture provider failed." }
+}
+
+/// The parts of a window the capture controller talks to, wired with fixtures.
+@MainActor
+final class CaptureHarness {
+    static let fps: Int32 = 30
+    static let frameCount = 1800
+
+    let recorder = ManualClockRecorder()
+    let transcription: StubTranscription
+    let frameIndex = FrameIndex(presentationTimes: (0..<CaptureHarness.frameCount).map { CMTime(value: CMTimeValue($0), timescale: CaptureHarness.fps) })
+    var playback = PlaybackSnapshot(time: 0, rate: 0)
+    var clock = Date(timeIntervalSince1970: 1_800_000_000)
+    let source = VideoSource(
+        url: URL(filePath: "/Users/example/Movies/Demo Recording.mov"),
+        metadata: VideoMetadata(duration: 60, presentationSize: CGSize(width: 1920, height: 1080), nominalFrameRate: 30)
+    )
+    lazy var capture = FeedbackCaptureController(
+        source: source,
+        recorder: recorder,
+        transcriptionFactory: transcription,
+        frameIndex: { [frameIndex] in frameIndex },
+        playbackSnapshot: { [unowned self] in self.playback },
+        now: { [unowned self] in self.clock }
+    )
+
+    init(segments: [TranscribedSegment], provider: TranscriptionProviderKind = .appleSpeech, model: String? = nil) {
+        transcription = StubTranscription(.success(TranscriptionOutput(provider: provider, model: model, locale: "en_US", segments: segments)))
+    }
+
+    /// Source time of a one-based frame number.
+    static func time(ofFrame number: Int) -> Double {
+        Double(number - 1) / Double(fps)
+    }
+
+    /// Moves the source while recording, as the playback controller would report it.
+    func move(toFrame number: Int, at recordingTime: Double, rate: Double = 0) {
+        recorder.currentTime = recordingTime
+        playback = PlaybackSnapshot(time: Self.time(ofFrame: number), rate: rate)
+        capture.playbackDidChange(playback)
+    }
+
+    func record(_ body: () -> Void) async throws -> FeedbackExport {
+        await capture.beginRecording()
+        #expect(capture.phase == .recording)
+        body()
+        capture.stopRecording()
+        await capture.waitForFinalization()
+        let data = try #require(capture.exportDocument?.data)
+        return try FeedbackExport.decoder().decode(FeedbackExport.self, from: data)
+    }
+}
+
+// MARK: - Tests
+
+@MainActor
+@Suite("Feedback capture and alignment")
+struct FeedbackCaptureTests {
+    @Test("Talking while paused keeps pointing at the paused frame")
+    func pausedSpeechStaysOnFrame() async throws {
+        let harness = CaptureHarness(segments: [
+            TranscribedSegment(text: "This button is misaligned.", start: 0.4, end: 8.0, alignment: .providerSegment),
+        ])
+        harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 1300), rate: 0)
+
+        let export = try await harness.record {
+            harness.recorder.currentTime = 8.2
+        }
+
+        let segment = try #require(export.transcript.first)
+        #expect(segment.text == "This button is misaligned.")
+        #expect(segment.audioStartSeconds == 0.4)
+        #expect(segment.audioEndSeconds == 8.0)
+        #expect(segment.sourceSpans.count == 1)
+        #expect(segment.sourceSpans[0].start.frame == 1300)
+        #expect(segment.sourceSpans[0].end.frame == 1300)
+        #expect(segment.sourceSpans[0].start.timestamp == "00:00:43.300")
+        #expect(export.recording.durationSeconds == 8.2)
+        #expect(harness.capture.phase == .readyToSave)
+        #expect(harness.capture.isPresentingSaveDialog)
+    }
+
+    @Test("A backward scrub mid-comment keeps both locations in visit order")
+    func backwardScrubPreservesBothAnchors() async throws {
+        let harness = CaptureHarness(segments: [
+            TranscribedSegment(text: "Here, and compare it with the earlier screen.", start: 1.0, end: 6.0, alignment: .providerSegment),
+            TranscribedSegment(text: "That one is right.", start: 6.5, end: 8.0, alignment: .providerSegment),
+        ])
+        harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 1300), rate: 0)
+
+        let export = try await harness.record {
+            harness.move(toFrame: 900, at: 3.0)
+            harness.recorder.currentTime = 9.0
+        }
+
+        #expect(export.transcript.map(\.index) == [0, 1])
+        let spans = export.transcript[0].sourceSpans
+        #expect(spans.map(\.start.frame) == [1300, 900])
+        #expect(spans.map(\.audioStartSeconds) == [1.0, 3.0])
+        #expect(spans.map(\.audioEndSeconds) == [3.0, 6.0])
+        #expect(export.transcript[1].sourceSpans.map(\.start.frame) == [900])
+    }
+
+    @Test("Speech during playback spans the frames that played")
+    func playingSpeechSpansPlayedRange() async throws {
+        let harness = CaptureHarness(segments: [
+            TranscribedSegment(text: "Watch the spinner.", start: 2.0, end: 4.0, alignment: .providerSegment),
+        ])
+        harness.playback = PlaybackSnapshot(time: 10, rate: 1)
+
+        let export = try await harness.record {
+            harness.recorder.currentTime = 5
+        }
+
+        let span = try #require(export.transcript.first?.sourceSpans.first)
+        #expect(export.transcript[0].sourceSpans.count == 1)
+        #expect(span.start.seconds == 12)
+        #expect(span.end.seconds == 14)
+        #expect(span.start.frame == 361)
+        #expect(span.end.frame == 421)
+    }
+
+    @Test("Point, rectangle, and arrow marks export with their anchors and geometry")
+    func allMarkKinds() async throws {
+        let harness = CaptureHarness(segments: [])
+        harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 100), rate: 0)
+
+        let export = try await harness.record {
+            harness.recorder.currentTime = 1.5
+            let pointAnchor = try! #require(harness.capture.makeAnchor(sourceTime: harness.playback.time))
+            harness.capture.addMark(.point(NormalizedPoint(x: 0.25, y: 0.75)), anchor: pointAnchor)
+
+            harness.move(toFrame: 200, at: 2.0)
+            harness.recorder.currentTime = 2.5
+            let rectAnchor = try! #require(harness.capture.makeAnchor(sourceTime: harness.playback.time))
+            harness.capture.addMark(.rectangle(NormalizedRect(corner: NormalizedPoint(x: 0.6, y: 0.5), corner: NormalizedPoint(x: 0.1, y: 0.2))), anchor: rectAnchor)
+
+            harness.recorder.currentTime = 3.25
+            let arrowAnchor = try! #require(harness.capture.makeAnchor(sourceTime: harness.playback.time))
+            harness.capture.addMark(.arrow(origin: NormalizedPoint(x: 0.9, y: 0.9), destination: NormalizedPoint(x: 0.1, y: 0.05)), anchor: arrowAnchor)
+            harness.recorder.currentTime = 4
+        }
+
+        #expect(export.marks.map(\.kind) == ["point", "rectangle", "arrow"])
+        #expect(export.marks.map(\.audioTimeSeconds) == [1.5, 2.5, 3.25])
+        #expect(export.marks.map(\.source.frame) == [100, 200, 200])
+
+        #expect(export.marks[0].point == FeedbackExport.Point(x: 0.25, y: 0.75))
+        #expect(export.marks[0].rectangle == nil && export.marks[0].arrow == nil)
+        #expect(export.marks[1].rectangle == FeedbackExport.Rectangle(x: 0.1, y: 0.2, width: 0.5, height: 0.3))
+        let arrow = try #require(export.marks[2].arrow)
+        #expect(arrow.origin == FeedbackExport.Point(x: 0.9, y: 0.9))
+        #expect(arrow.destination == FeedbackExport.Point(x: 0.1, y: 0.05))
+    }
+
+    @Test("Marks are only accepted while recording")
+    func marksRequireRecording() async throws {
+        let harness = CaptureHarness(segments: [])
+        #expect(harness.capture.makeAnchor(sourceTime: 1) == nil)
+        harness.capture.addMark(.point(NormalizedPoint(x: 0.5, y: 0.5)), anchor: MarkAnchor(recordingTime: 0, sourceTime: 0))
+        #expect(harness.capture.marks.isEmpty)
+    }
+
+    @Test("Consecutive recordings on one video produce separate exports")
+    func consecutiveRecordingsExportSeparately() async throws {
+        let harness = CaptureHarness(segments: [
+            TranscribedSegment(text: "Feedback.", start: 0, end: 1, alignment: .providerSegment),
+        ])
+        let directory = FileManager.default.temporaryDirectory.appending(path: "VideoPromptTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 10), rate: 0)
+        let first = try await harness.record {
+            harness.recorder.currentTime = 1
+            harness.capture.addMark(.point(NormalizedPoint(x: 0.1, y: 0.1)), anchor: harness.capture.makeAnchor(sourceTime: harness.playback.time)!)
+            harness.recorder.currentTime = 2
+        }
+        let firstFilename = harness.capture.exportFilename
+        let firstURL = directory.appending(path: firstFilename)
+        try #require(harness.capture.exportDocument?.data).write(to: firstURL)
+        let firstAudio = try #require(harness.recorder.recordedFiles.last)
+        harness.capture.saveDidComplete(.success(firstURL))
+
+        #expect(harness.capture.phase == .idle)
+        #expect(harness.capture.marks.isEmpty)
+        #expect(harness.capture.lastSavedURL == firstURL)
+        #expect(!FileManager.default.fileExists(atPath: firstAudio.path(percentEncoded: false)))
+
+        harness.clock = harness.clock.addingTimeInterval(120)
+        harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 500), rate: 0)
+        let second = try await harness.record {
+            harness.recorder.currentTime = 0.5
+            harness.capture.addMark(.arrow(origin: NormalizedPoint(x: 0.2, y: 0.2), destination: NormalizedPoint(x: 0.8, y: 0.8)), anchor: harness.capture.makeAnchor(sourceTime: harness.playback.time)!)
+            harness.recorder.currentTime = 3
+        }
+        let secondURL = directory.appending(path: harness.capture.exportFilename)
+        try #require(harness.capture.exportDocument?.data).write(to: secondURL)
+        harness.capture.saveDidComplete(.success(secondURL))
+
+        #expect(firstURL != secondURL)
+        #expect(firstFilename.hasPrefix("Demo Recording Feedback "))
+        #expect(firstFilename.hasSuffix(".json"))
+        let reloadedFirst = try FeedbackExport.decoder().decode(FeedbackExport.self, from: Data(contentsOf: firstURL))
+        let reloadedSecond = try FeedbackExport.decoder().decode(FeedbackExport.self, from: Data(contentsOf: secondURL))
+        #expect(reloadedFirst == first)
+        #expect(reloadedSecond == second)
+        #expect(first.marks.map(\.kind) == ["point"])
+        #expect(second.marks.map(\.kind) == ["arrow"])
+        #expect(second.marks[0].source.frame == 500)
+        #expect(first.recording.startedAt != second.recording.startedAt)
+        #expect(harness.transcription.requestedAudio.count == 2)
+    }
+
+    @Test("A transcription failure keeps the capture to retry or discard")
+    func transcriptionFailureRetry() async throws {
+        let harness = CaptureHarness(segments: [])
+        harness.transcription.result = .failure(StubTranscriptionError())
+
+        await harness.capture.beginRecording()
+        harness.recorder.currentTime = 2
+        harness.capture.addMark(.point(NormalizedPoint(x: 0.5, y: 0.5)), anchor: harness.capture.makeAnchor(sourceTime: 0)!)
+        harness.capture.stopRecording()
+        await harness.capture.waitForFinalization()
+
+        #expect(harness.capture.phase == .transcriptionFailed("The fixture provider failed."))
+        #expect(harness.capture.canRetryTranscription)
+        #expect(!harness.capture.canStartRecording)
+        #expect(harness.capture.marks.count == 1)
+
+        harness.transcription.result = .success(TranscriptionOutput(provider: .openAI, model: "gpt-transcribe", locale: nil, segments: [
+            TranscribedSegment(text: "Second try.", start: 0.2, end: 1.8, alignment: .appChunk),
+        ]))
+        harness.capture.retryTranscription()
+        await harness.capture.waitForFinalization()
+
+        #expect(harness.capture.phase == .readyToSave)
+        let export = try FeedbackExport.decoder().decode(FeedbackExport.self, from: try #require(harness.capture.exportDocument?.data))
+        #expect(export.recording.transcriptionProvider == "openai")
+        #expect(export.recording.transcriptionModel == "gpt-transcribe")
+        #expect(export.recording.alignment == "app-chunk")
+        #expect(export.transcript.first?.alignment == "app-chunk")
+        #expect(harness.transcription.requestedAudio.count == 2)
+        #expect(harness.transcription.requestedAudio[0] == harness.transcription.requestedAudio[1])
+    }
+
+    @Test("Cancelling or failing the Save dialog keeps the capture")
+    func saveCancelAndFailureKeepCapture() async throws {
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hi.", start: 0, end: 1, alignment: .providerSegment)])
+        _ = try await harness.record { harness.recorder.currentTime = 1 }
+
+        harness.capture.saveDidCancel()
+        #expect(harness.capture.phase == .readyToSave)
+        #expect(harness.capture.canSave)
+        #expect(harness.capture.hasUnsavedCapture)
+        #expect(!harness.capture.canStartRecording)
+
+        harness.capture.presentSaveDialog()
+        #expect(harness.capture.isPresentingSaveDialog)
+        harness.capture.saveDidComplete(.failure(CocoaError(.fileWriteNoPermission)))
+        guard case .saveFailed = harness.capture.phase else {
+            Issue.record("Expected saveFailed, got \(harness.capture.phase)")
+            return
+        }
+        #expect(harness.capture.canSave)
+
+        let audio = try #require(harness.capture.pendingCapture?.audio.url)
+        harness.capture.discard()
+        #expect(harness.capture.phase == .idle)
+        #expect(harness.capture.exportDocument == nil)
+        #expect(harness.capture.canStartRecording)
+        #expect(!FileManager.default.fileExists(atPath: audio.path(percentEncoded: false)))
+    }
+
+    @Test("Denied microphone access shows an alert and doesn't record")
+    func permissionDenied() async {
+        let harness = CaptureHarness(segments: [])
+        harness.recorder.permissionGranted = false
+        await harness.capture.beginRecording()
+        #expect(harness.capture.phase == .idle)
+        #expect(harness.capture.alert != nil)
+        #expect(!harness.recorder.isRecording)
+    }
+
+    @Test("A discarded finalization ignores its late result")
+    func lateResultAfterDiscardIsIgnored() async throws {
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Late.", start: 0, end: 1, alignment: .providerSegment)])
+        await harness.capture.beginRecording()
+        harness.recorder.currentTime = 1
+        harness.capture.stopRecording()
+        #expect(harness.capture.phase == .finalizing)
+        harness.capture.discard()
+        await harness.capture.waitForFinalization()
+        #expect(harness.capture.phase == .idle)
+        #expect(harness.capture.exportDocument == nil)
+        #expect(!harness.capture.isPresentingSaveDialog)
+    }
+
+    @Test("The export is pretty-printed JSON with the source file and schema version")
+    func exportFormatting() async throws {
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hello.", start: 0, end: 1, alignment: .providerSegment)])
+        let export = try await harness.record { harness.recorder.currentTime = 1 }
+        let data = try #require(harness.capture.exportDocument?.data)
+        let text = try #require(String(data: data, encoding: .utf8))
+
+        #expect(text.contains("\n  \"schemaVersion\" : 1"))
+        #expect(text.contains("\"path\" : \"/Users/example/Movies/Demo Recording.mov\""))
+        #expect(export.schemaVersion == FeedbackExport.currentSchemaVersion)
+        #expect(export.source.fileName == "Demo Recording.mov")
+        #expect(export.source.frameCount == CaptureHarness.frameCount)
+        #expect(export.source.width == 1920 && export.source.height == 1080)
+        // Keys are sorted, so the same capture always produces the same bytes.
+        let marksRange = try #require(text.range(of: "\"marks\""))
+        let schemaRange = try #require(text.range(of: "\"schemaVersion\""))
+        #expect(marksRange.lowerBound < schemaRange.lowerBound)
+        #expect(try export.encoded() == data)
+    }
+}
