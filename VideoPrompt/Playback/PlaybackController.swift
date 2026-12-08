@@ -71,7 +71,7 @@ final class PlaybackController {
             } catch is CancellationError {
                 return nil
             } catch {
-                Self.logger.error("Frame indexing failed: \(error.localizedDescription, privacy: .public)")
+                Self.logger.error("Frame indexing failed: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
                 self?.frameIndexState = .failed(error.localizedDescription)
                 return nil
             }

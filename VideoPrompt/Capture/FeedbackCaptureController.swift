@@ -221,7 +221,7 @@ final class FeedbackCaptureController {
             return
         } catch {
             guard pendingCapture?.id == capture.id, phase == .finalizing else { return }
-            Self.logger.error("Finalizing failed: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Finalizing failed: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
             phase = .transcriptionFailed(Self.describe(error))
         }
     }
@@ -240,7 +240,7 @@ final class FeedbackCaptureController {
             lastSavedURL = url
             clearCapture()
         case .failure(let error):
-            Self.logger.error("Saving failed: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Saving failed: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
             phase = .saveFailed(Self.describe(error))
         }
     }

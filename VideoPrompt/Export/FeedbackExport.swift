@@ -2,8 +2,7 @@ import Foundation
 
 /// The JSON handoff file for a coding agent: one per feedback recording.
 ///
-/// Field order is preserved in the encoded file so it reads top to bottom: source, recording,
-/// transcript, then marks.
+/// Keys are sorted in the encoded file, so the same capture always produces the same bytes.
 nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 1
 

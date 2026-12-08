@@ -70,7 +70,7 @@ final class MicrophoneRecorder: AudioRecording {
             self.recorder = recorder
             fileURL = url
         } catch {
-            Self.logger.error("Recorder failed to start: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Recorder failed to start: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
             try? FileManager.default.removeItem(at: url)
             throw .couldNotStart
         }
