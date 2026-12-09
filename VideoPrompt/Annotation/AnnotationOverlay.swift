@@ -50,7 +50,7 @@ struct AnnotationOverlay: View {
         .accessibilityAddTraits(.isImage)
         .accessibilityLabel("Video")
         .accessibilityValue(markCountDescription)
-        .accessibilityHint(model.canAnnotate ? "Click to place a point. Drag to draw a \(model.selectedTool.title.lowercased()). Press S for rectangles or A for arrows." : "")
+        .accessibilityHint(model.canAnnotate ? "Click to place a point, or drag to draw a rectangle." : "")
         .accessibilityIdentifier("video.surface")
     }
 
@@ -91,7 +91,7 @@ struct AnnotationOverlay: View {
                         isIgnoringGesture = true
                         return
                     }
-                    draft = DraftMark(tool: model.selectedTool, anchor: anchor, start: start, current: start)
+                    draft = DraftMark(anchor: anchor, start: start, current: start)
                 }
                 draft?.current = mapper.clampedNormalizedPoint(for: value.location)
             }
@@ -123,11 +123,10 @@ private struct MarkCanvas: View {
     }
 }
 
-/// A mark being drawn. The tool and anchor are fixed when the gesture begins.
+/// A mark being drawn. The anchor is fixed when the gesture begins.
 ///
-/// Releasing without dragging places a point whichever tool is selected; a drag draws the tool's shape.
+/// Releasing without dragging places a point; a drag draws a rectangle.
 nonisolated struct DraftMark: Sendable, Equatable {
-    var tool: AnnotationTool
     var anchor: MarkAnchor
     var start: NormalizedPoint
     var current: NormalizedPoint
@@ -140,12 +139,7 @@ nonisolated struct DraftMark: Sendable, Equatable {
         let dx = (current.x - start.x) * videoSize.width
         let dy = (current.y - start.y) * videoSize.height
         guard (dx * dx + dy * dy).squareRoot() >= Self.minimumDragLength else { return .point(start) }
-        switch tool {
-        case .rectangle:
-            return .rectangle(NormalizedRect(corner: start, corner: current))
-        case .arrow:
-            return .arrow(origin: start, destination: current)
-        }
+        return .rectangle(NormalizedRect(corner: start, corner: current))
     }
 }
 
@@ -171,29 +165,6 @@ enum MarkRenderer {
 
         case .rectangle(let rect):
             stroke(Path(mapper.surfaceRect(for: rect)))
-
-        case .arrow(let origin, let destination):
-            let start = mapper.surfacePoint(for: origin)
-            let end = mapper.surfacePoint(for: destination)
-            let originDot = Path(ellipseIn: CGRect(x: start.x - 6, y: start.y - 6, width: 12, height: 12))
-            context.fill(originDot, with: outline)
-            context.fill(Path(ellipseIn: CGRect(x: start.x - 5, y: start.y - 5, width: 10, height: 10)), with: fill)
-
-            var shaft = Path()
-            shaft.move(to: start)
-            shaft.addLine(to: end)
-            stroke(shaft)
-
-            let angle = atan2(end.y - start.y, end.x - start.x)
-            let headLength: CGFloat = 16
-            let spread: CGFloat = .pi / 7
-            var head = Path()
-            head.move(to: end)
-            head.addLine(to: CGPoint(x: end.x - headLength * cos(angle - spread), y: end.y - headLength * sin(angle - spread)))
-            head.addLine(to: CGPoint(x: end.x - headLength * cos(angle + spread), y: end.y - headLength * sin(angle + spread)))
-            head.closeSubpath()
-            context.stroke(head, with: outline, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
-            context.fill(head, with: fill)
         }
     }
 }

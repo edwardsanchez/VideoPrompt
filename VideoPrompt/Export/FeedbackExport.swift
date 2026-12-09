@@ -76,20 +76,14 @@ nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
         var height: Double
     }
 
-    struct Arrow: Codable, Equatable, Sendable {
-        var origin: Point
-        var destination: Point
-    }
-
     struct Mark: Codable, Equatable, Sendable {
         var index: Int
-        /// `point`, `rectangle`, or `arrow`.
+        /// `point` or `rectangle`.
         var kind: String
         var audioTimeSeconds: Double
         var source: SourcePosition
         var point: Point?
         var rectangle: Rectangle?
-        var arrow: Arrow?
     }
 
     static func encoder() -> JSONEncoder {

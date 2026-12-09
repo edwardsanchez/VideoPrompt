@@ -33,7 +33,7 @@ final class VideoPromptUITests: XCTestCase {
 
         let dismiss = app.buttons["gestureGuide.dismiss"]
         XCTAssertTrue(dismiss.waitForExistence(timeout: 10), "The gesture guide should appear on first launch")
-        for gesture in ["Click the video", "Press S, then drag", "Press A, then drag"] {
+        for gesture in ["Click to point", "Drag to draw a rectangle"] {
             let row = app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@ OR label BEGINSWITH %@", gesture, gesture)).firstMatch
             XCTAssertTrue(row.exists, "The guide explains “\(gesture)”")
         }
@@ -79,22 +79,18 @@ final class VideoPromptUITests: XCTestCase {
         app.typeKey(.leftArrow, modifierFlags: [])
         XCTAssertTrue(waitFor(frameReadout, labelContains: "2 of 60"))
 
-        // First recording: point, rectangle, and arrow, then save.
+        // First recording: a click makes a point and a drag makes a rectangle, then save.
         let firstExport = workDirectory.appending(path: "First Feedback.json")
         try recordAndSave(in: app, to: firstExport, marks: { surface in
             surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
             XCTAssertTrue(self.waitFor(surface, labelContains: "1 mark on this frame"), "Point: \(String(describing: surface.value))")
 
-            app.menuBars.menuBarItems["Feedback"].click()
-            app.menuItems["Rectangle Tool"].click()
             surface.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2))
                 .click(forDuration: 0.2, thenDragTo: surface.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.7)))
             XCTAssertTrue(self.waitFor(surface, labelContains: "2 marks on this frame"), "Rectangle: \(String(describing: surface.value))")
 
-            app.typeKey("a", modifierFlags: [])
-            surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.8))
-                .click(forDuration: 0.2, thenDragTo: surface.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4)))
-            XCTAssertTrue(self.waitFor(surface, labelContains: "3 marks on this frame"), "Arrow: \(String(describing: surface.value))")
+            surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).click()
+            XCTAssertTrue(self.waitFor(surface, labelContains: "3 marks on this frame"), "Second point: \(String(describing: surface.value))")
             self.attachScreenshot(app, name: "Marks lingering")
             Thread.sleep(forTimeInterval: 4.5)
             self.attachScreenshot(app, name: "Marks faded")
@@ -103,14 +99,16 @@ final class VideoPromptUITests: XCTestCase {
 
         let first = try loadExport(firstExport)
         let marks = try XCTUnwrap(first["marks"] as? [[String: Any]])
-        XCTAssertEqual(marks.compactMap { $0["kind"] as? String }, ["point", "rectangle", "arrow"])
+        XCTAssertEqual(marks.compactMap { $0["kind"] as? String }, ["point", "rectangle", "point"])
         for mark in marks {
             let source = try XCTUnwrap(mark["source"] as? [String: Any])
             XCTAssertEqual(source["frame"] as? Int, 2, "Marks anchor to the frame on screen")
         }
-        let arrow = try XCTUnwrap(marks[2]["arrow"] as? [String: [String: Double]])
-        XCTAssertEqual(try XCTUnwrap(arrow["origin"]?["x"]), 0.8, accuracy: 0.03)
-        XCTAssertEqual(try XCTUnwrap(arrow["destination"]?["x"]), 0.3, accuracy: 0.03)
+        let rectangle = try XCTUnwrap(marks[1]["rectangle"] as? [String: Double])
+        XCTAssertEqual(try XCTUnwrap(rectangle["x"]), 0.2, accuracy: 0.03)
+        XCTAssertEqual(try XCTUnwrap(rectangle["width"]), 0.4, accuracy: 0.03)
+        let secondPoint = try XCTUnwrap(marks[2]["point"] as? [String: Double])
+        XCTAssertEqual(try XCTUnwrap(secondPoint["x"]), 0.8, accuracy: 0.03)
         let point = try XCTUnwrap(marks[0]["point"] as? [String: Double])
         XCTAssertEqual(try XCTUnwrap(point["x"]), 0.5, accuracy: 0.03)
         XCTAssertEqual(try XCTUnwrap(point["y"]), 0.5, accuracy: 0.03)
@@ -198,22 +196,13 @@ final class VideoPromptUITests: XCTestCase {
     }
 
     @MainActor
-    private func waitFor(_ element: XCUIElement, toBeEnabled enabled: Bool, timeout: TimeInterval = 5) -> Bool {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == %@", NSNumber(value: enabled)), object: element)
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    @MainActor
     private func recordAndSave(in app: XCUIApplication, to destination: URL, marks: (XCUIElement) -> Void) throws {
         let record = app.buttons["toolbar.record"].firstMatch
         XCTAssertTrue(record.isEnabled)
-        let toolPicker = app.descendants(matching: .any)["toolbar.tool"].firstMatch
-        XCTAssertTrue(toolPicker.waitForExistence(timeout: 5))
-        XCTAssertFalse(toolPicker.isEnabled, "Drag tools wait for a recording")
+        XCTAssertFalse(app.descendants(matching: .any)["toolbar.tool"].firstMatch.exists, "The toolbar has no tool picker")
         record.click()
         let status = app.descendants(matching: .any)["capture.status"].firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 5), "The toolbar shows that the microphone is recording")
-        XCTAssertTrue(waitFor(toolPicker, toBeEnabled: true), "Drag tools are available while recording")
 
         let surface = app.descendants(matching: .any)["video.surface"].firstMatch
         XCTAssertTrue(surface.waitForExistence(timeout: 5))

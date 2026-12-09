@@ -15,7 +15,7 @@ struct GestureGuideView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Point at what you mean")
                     .font(.title2.bold())
-                Text("Open a video, click Start Recording, and talk through what you see. While recording:")
+                Text("Open a video, click the red record button, and talk through what you see. While recording:")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -23,18 +23,13 @@ struct GestureGuideView: View {
             VStack(alignment: .leading, spacing: 14) {
                 GestureRow(
                     systemImage: "smallcircle.filled.circle",
-                    gesture: "Click the video",
-                    detail: "Point. Marks a spot on the frame you’re looking at, whichever tool is selected."
+                    gesture: "Click to point",
+                    detail: "Marks a spot on the frame you’re looking at, so “this” and “here” have something to refer to."
                 )
                 GestureRow(
-                    systemImage: AnnotationTool.rectangle.systemImage,
-                    gesture: AnnotationTool.rectangle.gestureDescription,
-                    detail: "Rectangle. Outlines an area. Rectangle is the starting tool."
-                )
-                GestureRow(
-                    systemImage: AnnotationTool.arrow.systemImage,
-                    gesture: AnnotationTool.arrow.gestureDescription,
-                    detail: "Arrow. Points from where you start to where you let go."
+                    systemImage: "rectangle.dashed",
+                    gesture: "Drag to draw a rectangle",
+                    detail: "Outlines an area. There are no tools or keys to switch: click for a point, drag for a rectangle."
                 )
             }
 

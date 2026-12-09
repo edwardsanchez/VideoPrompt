@@ -46,9 +46,6 @@ struct VideoWindowView: View {
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .primaryAction) {
-                AnnotationToolPicker(model: model)
-            }
-            ToolbarItem(placement: .primaryAction) {
                 RecordButton(capture: model.capture)
             }
         }
@@ -111,31 +108,5 @@ private struct VideoStage: View {
             }
         }
         .frame(minHeight: 160)
-    }
-}
-
-/// Picks the shape a drag draws. Only available while recording.
-struct AnnotationToolPicker: View {
-    let model: VideoWindowModel
-
-    var body: some View {
-        Picker(
-            "Drag Tool",
-            selection: Binding(
-                get: { model.selectedTool },
-                set: { model.selectTool($0) }
-            )
-        ) {
-            ForEach(AnnotationTool.allCases) { tool in
-                Label(tool.title, systemImage: tool.systemImage)
-                    .help("\(tool.title) (\(tool.shortcutKey.uppercased()))")
-                    .tag(tool)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelStyle(.iconOnly)
-        .disabled(!model.canAnnotate)
-        .help("Drag tool. Click the video for a point; press S then drag for a rectangle, or A then drag for an arrow.")
-        .accessibilityIdentifier("toolbar.tool")
     }
 }

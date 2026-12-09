@@ -183,7 +183,7 @@ struct FeedbackCaptureTests {
         #expect(span.end.frame == 421)
     }
 
-    @Test("Point, rectangle, and arrow marks export with their anchors and geometry")
+    @Test("Point and rectangle marks export with their anchors and geometry")
     func allMarkKinds() async throws {
         let harness = CaptureHarness(segments: [])
         harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 100), rate: 0)
@@ -199,21 +199,20 @@ struct FeedbackCaptureTests {
             harness.capture.addMark(.rectangle(NormalizedRect(corner: NormalizedPoint(x: 0.6, y: 0.5), corner: NormalizedPoint(x: 0.1, y: 0.2))), anchor: rectAnchor)
 
             harness.recorder.currentTime = 3.25
-            let arrowAnchor = try! #require(harness.capture.makeAnchor(sourceTime: harness.playback.time))
-            harness.capture.addMark(.arrow(origin: NormalizedPoint(x: 0.9, y: 0.9), destination: NormalizedPoint(x: 0.1, y: 0.05)), anchor: arrowAnchor)
+            let secondPointAnchor = try! #require(harness.capture.makeAnchor(sourceTime: harness.playback.time))
+            harness.capture.addMark(.point(NormalizedPoint(x: 0.9, y: 0.05)), anchor: secondPointAnchor)
             harness.recorder.currentTime = 4
         }
 
-        #expect(export.marks.map(\.kind) == ["point", "rectangle", "arrow"])
+        #expect(export.marks.map(\.kind) == ["point", "rectangle", "point"])
         #expect(export.marks.map(\.audioTimeSeconds) == [1.5, 2.5, 3.25])
         #expect(export.marks.map(\.source.frame) == [100, 200, 200])
 
         #expect(export.marks[0].point == FeedbackExport.Point(x: 0.25, y: 0.75))
-        #expect(export.marks[0].rectangle == nil && export.marks[0].arrow == nil)
+        #expect(export.marks[0].rectangle == nil)
         #expect(export.marks[1].rectangle == FeedbackExport.Rectangle(x: 0.1, y: 0.2, width: 0.5, height: 0.3))
-        let arrow = try #require(export.marks[2].arrow)
-        #expect(arrow.origin == FeedbackExport.Point(x: 0.9, y: 0.9))
-        #expect(arrow.destination == FeedbackExport.Point(x: 0.1, y: 0.05))
+        #expect(export.marks[1].point == nil)
+        #expect(export.marks[2].point == FeedbackExport.Point(x: 0.9, y: 0.05))
     }
 
     @Test("Marks are only accepted while recording")
@@ -254,7 +253,7 @@ struct FeedbackCaptureTests {
         harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 500), rate: 0)
         let second = try await harness.record {
             harness.recorder.currentTime = 0.5
-            harness.capture.addMark(.arrow(origin: NormalizedPoint(x: 0.2, y: 0.2), destination: NormalizedPoint(x: 0.8, y: 0.8)), anchor: harness.capture.makeAnchor(sourceTime: harness.playback.time)!)
+            harness.capture.addMark(.rectangle(NormalizedRect(corner: NormalizedPoint(x: 0.2, y: 0.2), corner: NormalizedPoint(x: 0.8, y: 0.8))), anchor: harness.capture.makeAnchor(sourceTime: harness.playback.time)!)
             harness.recorder.currentTime = 3
         }
         let secondURL = directory.appending(path: harness.capture.exportFilename)
@@ -269,7 +268,7 @@ struct FeedbackCaptureTests {
         #expect(reloadedFirst == first)
         #expect(reloadedSecond == second)
         #expect(first.marks.map(\.kind) == ["point"])
-        #expect(second.marks.map(\.kind) == ["arrow"])
+        #expect(second.marks.map(\.kind) == ["rectangle"])
         #expect(second.marks[0].source.frame == 500)
         #expect(first.recording.startedAt != second.recording.startedAt)
         #expect(harness.transcription.requestedAudio.count == 2)

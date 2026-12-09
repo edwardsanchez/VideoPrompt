@@ -69,8 +69,6 @@ nonisolated enum FeedbackExportBuilder {
                         width: round(rect.width, places: 4),
                         height: round(rect.height, places: 4)
                     )
-                case .arrow(let origin, let destination):
-                    exported.arrow = FeedbackExport.Arrow(origin: exportPoint(origin), destination: exportPoint(destination))
                 }
                 return exported
             }
@@ -89,7 +87,6 @@ nonisolated enum FeedbackExportBuilder {
                 "Source positions give the source video time, an HH:MM:SS.mmm timestamp, and a one-based frame number in presentation order.",
                 "sourceSpans list every source location visited while a segment was spoken, in the order visited. A span whose start and end match means playback was paused there.",
                 "Mark coordinates are normalized to the visible video image: x and y run from 0 to 1 with the origin at the top left.",
-                "Arrow marks point from origin to destination.",
             ],
             source: FeedbackExport.Source(
                 fileName: source.fileName,

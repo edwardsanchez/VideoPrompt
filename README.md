@@ -12,7 +12,7 @@
 
 VideoPrompt is a macOS app for giving feedback on screen recordings, animations, and UI
 captures. Open a video, start recording, and scrub through it while you speak and point.
-Click to mark a spot, or drag a rectangle or an arrow. When you stop, VideoPrompt
+Click to mark a spot, or drag to outline an area. When you stop, VideoPrompt
 transcribes what you said and saves a single JSON file. The file ties every sentence and
 every mark to the exact frames you were looking at.
 
@@ -26,10 +26,10 @@ The point is to give an agent the same context a person sitting beside you would
 - **Frame-accurate playback.** Play, pause, scrub, and step frame by frame. Frame numbers
   and counts come from the media's own timestamps, so variable-frame-rate clips stay
   accurate.
-- **Point while you talk.** While recording, click for a point, or drag a rectangle (press
-  **S**) or an arrow (press **A**). Each mark sticks to the frame on screen when the
-  gesture began. Marks fade after a few seconds, or as soon as you move to another frame,
-  and reappear when you come back to their frame.
+- **Point while you talk.** While recording, click for a point or drag for a rectangle.
+  There are no tools to pick or keys to press. Each mark sticks to the frame on screen
+  when the gesture began. Marks fade after a few seconds, or as soon as you move to
+  another frame, and reappear when you come back to their frame.
 - **Speech aligned to the video.** VideoPrompt keeps a timeline of where you were in the
   video while you spoke. Speech while paused points at that frame. If you scrub backward
   mid-sentence, that sentence keeps both locations, in the order you visited them.
@@ -77,9 +77,8 @@ ditto build/DerivedData/Build/Products/Release/VideoPrompt.app /Applications/Vid
 2. **Start recording.** Click the red record button in the toolbar, or press ⇧⌘R. The
    first time, macOS asks for microphone access.
 3. **Talk and point.** Play, pause, scrub, and step frames as usual while you speak:
-   - **Click the video** to place a point. This works with any tool selected.
-   - **Press S, then drag** to outline an area with a rectangle.
-   - **Press A, then drag** to draw an arrow from where you start to where you let go.
+   - **Click the video** to place a point.
+   - **Drag on the video** to outline an area with a rectangle.
 4. **Stop recording.** Press the stop button or ⇧⌘R. VideoPrompt finalizes the transcript,
    then opens a Save dialog in the video's folder.
 5. **Give the JSON to your agent**, together with the video if the agent can read it.
@@ -96,8 +95,6 @@ lets you retry, save, or discard it. Each new recording is saved to its own file
 | Previous / next frame | ← / → |
 | Go to beginning | ⌘← |
 | Start / stop recording | ⇧⌘R |
-| Rectangle tool (while recording) | S |
-| Arrow tool (while recording) | A |
 | Save feedback | ⇧⌘E |
 | Gesture guide | ⌘? |
 
@@ -131,13 +128,10 @@ produces the same bytes. Here is a shortened example:
   "generator" : "VideoPrompt 1.0",
   "marks" : [
     {
-      "arrow" : {
-        "destination" : { "x" : 0.3012, "y" : 0.4021 },
-        "origin" : { "x" : 0.8003, "y" : 0.7998 }
-      },
       "audioTimeSeconds" : 6.412,
       "index" : 0,
-      "kind" : "arrow",
+      "kind" : "rectangle",
+      "rectangle" : { "height" : 0.2015, "width" : 0.4991, "x" : 0.3012, "y" : 0.4021 },
       "source" : { "frame" : 1041, "seconds" : 17.336755, "timestamp" : "00:00:17.337" }
     }
   ],
@@ -196,8 +190,9 @@ How to read it:
   scrubbed back to frame 1041 mid-sentence.
 - **Marks** record when they were made (`audioTimeSeconds`) and which frame they're
   anchored to (`source`). Coordinates are normalized to the visible video image: `x` and
-  `y` run from 0 to 1, with the origin at the top left. Letterboxing isn't included. Arrows
-  go from `origin` to `destination`.
+  `y` run from 0 to 1, with the origin at the top left. Letterboxing isn't included. A
+  `point` mark has `x` and `y`; a `rectangle` mark has its top-left `x` and `y` plus
+  `width` and `height`.
 - **`alignment`** is `provider-segment` when the speech engine timed each segment, and
   `app-chunk` when the app timed chunks of speech itself (OpenAI).
 

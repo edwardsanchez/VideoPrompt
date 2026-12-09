@@ -37,7 +37,7 @@ struct PlaybackCommands: Commands {
     }
 }
 
-/// Feedback menu: recording, saving, and the annotation tools for the focused video window.
+/// Feedback menu: recording and saving for the focused video window.
 struct FeedbackCommands: Commands {
     @FocusedValue(\.videoWindow) private var window
     @Environment(\.openWindow) private var openWindow
@@ -67,22 +67,6 @@ struct FeedbackCommands: Commands {
                 window?.requestDiscard()
             }
             .disabled(window?.capture.canDiscard != true)
-
-            Divider()
-
-            Section("Drag Tool") {
-                ForEach(AnnotationTool.allCases) { tool in
-                    Toggle(
-                        "\(tool.title) Tool",
-                        isOn: Binding(
-                            get: { window?.selectedTool == tool },
-                            set: { if $0 { window?.selectTool(tool) } }
-                        )
-                    )
-                    .keyboardShortcut(KeyEquivalent(tool.shortcutKey), modifiers: [])
-                    .disabled(window?.canAnnotate != true)
-                }
-            }
 
             Divider()
 
