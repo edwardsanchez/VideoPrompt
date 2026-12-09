@@ -19,12 +19,12 @@ nonisolated enum KeychainError: LocalizedError, Equatable {
 /// Reads and writes one generic-password item in the user's Keychain.
 nonisolated struct KeychainStore: Sendable {
     static let defaultService = "app.amorfati.VideoPrompt"
-    static let openAIAPIKeyAccount = "openai-api-key"
+    static let elevenLabsAPIKeyAccount = "elevenlabs-api-key"
 
     var service: String
     var account: String
 
-    init(service: String = KeychainStore.defaultService, account: String = KeychainStore.openAIAPIKeyAccount) {
+    init(service: String = KeychainStore.defaultService, account: String = KeychainStore.elevenLabsAPIKeyAccount) {
         self.service = service
         self.account = account
     }

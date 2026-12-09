@@ -7,48 +7,54 @@ nonisolated struct RecordedAudio: Sendable, Equatable {
     var duration: Double
 }
 
-/// How precisely a transcript segment's audio times were measured.
-nonisolated enum TranscriptAlignment: String, Sendable, Codable, Equatable {
-    /// Times reported by the speech engine for this segment.
-    case providerSegment = "provider-segment"
-    /// Times of an app-recorded speech chunk; the provider returned text only.
-    case appChunk = "app-chunk"
+/// One spoken word, timed by the speech engine.
+nonisolated struct TranscribedWord: Sendable, Equatable {
+    /// The word with any attached punctuation, without surrounding whitespace.
+    var text: String
+    /// Seconds since the feedback recording started.
+    var start: Double
+    var end: Double
+    /// How sure the engine is, from 0 to 1, when it says.
+    var confidence: Double?
+
+    init(text: String, start: Double, end: Double, confidence: Double? = nil) {
+        self.text = text
+        self.start = start
+        self.end = end
+        self.confidence = confidence
+    }
 }
 
-/// Text spoken between two points in the feedback recording.
+/// Text spoken between two points in the feedback recording, timed by the speech engine.
 nonisolated struct TranscribedSegment: Sendable, Equatable {
     var text: String
     /// Seconds since the feedback recording started.
     var start: Double
     var end: Double
-    var alignment: TranscriptAlignment
-}
+    /// The segment's words in order. Empty when the engine didn't time individual words.
+    var words: [TranscribedWord]
 
-nonisolated enum TranscriptionProviderKind: String, Sendable, Codable, CaseIterable, Identifiable {
-    case appleSpeech = "apple-speech"
-    case openAI = "openai"
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .appleSpeech: "Apple Speech (on device)"
-        case .openAI: "OpenAI"
-        }
+    init(text: String, start: Double, end: Double, words: [TranscribedWord] = []) {
+        self.text = text
+        self.start = start
+        self.end = end
+        self.words = words
     }
-
-    /// The `UserDefaults` key for the selected provider.
-    static let defaultsKey = "transcriptionProvider"
 }
 
 nonisolated struct TranscriptionOutput: Sendable, Equatable {
-    var provider: TranscriptionProviderKind
-    /// The provider's model identifier, when it has one.
-    var model: String?
-    /// The locale identifier used for recognition, when known.
+    /// The engine that produced the transcript, such as `Apple Speech`, when known.
+    var transcriber: String?
+    /// The locale or language identifier used for recognition, when known.
     var locale: String?
     /// Segments in recording order.
     var segments: [TranscribedSegment]
+
+    init(transcriber: String? = nil, locale: String?, segments: [TranscribedSegment]) {
+        self.transcriber = transcriber
+        self.locale = locale
+        self.segments = segments
+    }
 }
 
 /// Turns a finished recording into timed transcript segments.
@@ -56,7 +62,78 @@ protocol TranscriptionService: Sendable {
     func transcribe(_ audio: RecordedAudio) async throws -> TranscriptionOutput
 }
 
-/// Creates the transcription service selected in Settings at the moment a recording is finalized.
+/// Creates the transcription service at the moment a recording is finalized, so it picks up
+/// the current Settings.
 protocol TranscriptionServiceFactory: Sendable {
     @MainActor func makeService() throws -> any TranscriptionService
+}
+
+/// The speech engines a person can choose in Settings.
+nonisolated enum TranscriptionProvider: String, Sendable, CaseIterable, Identifiable {
+    case appleSpeech = "apple-speech"
+    case elevenLabs = "elevenlabs"
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .appleSpeech: "Apple Speech (on this Mac)"
+        case .elevenLabs: "ElevenLabs Scribe"
+        }
+    }
+
+    /// The `UserDefaults` key for the selected provider.
+    static let defaultsKey = "transcriptionProvider"
+}
+
+/// A piece of recognized speech with its timing: usually one word and the whitespace before it.
+nonisolated struct TimedToken: Sendable, Equatable {
+    /// The text as recognized, including leading whitespace, so joining tokens rebuilds the transcript.
+    var text: String
+    var start: Double
+    var end: Double
+    var confidence: Double?
+
+    init(text: String, start: Double, end: Double, confidence: Double? = nil) {
+        self.text = text
+        self.start = start
+        self.end = end
+        self.confidence = confidence
+    }
+}
+
+/// Groups timed tokens into sentence segments, applying the vocabulary to each sentence.
+nonisolated enum SentenceBuilder {
+    static let sentenceTerminators: Set<Character> = [".", "?", "!", "…", "。", "？", "！"]
+
+    /// Splits `tokens` after each token that ends a sentence. Tokens must be in recording order.
+    static func segments(from tokens: [TimedToken], vocabulary: Vocabulary = Vocabulary()) -> [TranscribedSegment] {
+        var segments: [TranscribedSegment] = []
+        var sentence: [TimedToken] = []
+
+        func flush() {
+            defer { sentence = [] }
+            let corrected = vocabulary.correct(sentence)
+            let words = corrected.compactMap { token -> TranscribedWord? in
+                let text = token.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { return nil }
+                return TranscribedWord(text: text, start: token.start, end: max(token.start, token.end), confidence: token.confidence)
+            }
+            guard let first = words.first, let last = words.last else { return }
+            let text = corrected.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            segments.append(TranscribedSegment(text: text, start: first.start, end: max(first.start, last.end), words: words))
+        }
+
+        for token in tokens {
+            sentence.append(token)
+            if endsSentence(token.text) { flush() }
+        }
+        flush()
+        return segments
+    }
+
+    static func endsSentence(_ text: String) -> Bool {
+        guard let last = text.trimmingCharacters(in: .whitespacesAndNewlines).last else { return false }
+        return sentenceTerminators.contains(last)
+    }
 }

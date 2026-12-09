@@ -22,12 +22,43 @@ enum AppDependencies {
         let environment = ProcessInfo.processInfo.environment
         let defaults = UserDefaults.standard
         defaults.register(defaults: ["ApplePersistenceIgnoreState": true])
+        UserDefaults(suiteName: uiTestingSettingsSuite)?.removePersistentDomain(forName: uiTestingSettingsSuite)
+        try? KeychainStore(service: uiTestingSettingsSuite).delete()
         if let guide = environment["VIDEOPROMPT_UITEST_GESTURE_GUIDE"] {
             defaults.set(guide != "show", forKey: GestureGuide.hasSeenKey)
         }
-        defaults.set(TranscriptionProviderKind.appleSpeech.rawValue, forKey: TranscriptionProviderKind.defaultsKey)
         #endif
     }
+
+    /// The `UserDefaults` suite Settings uses, or `nil` for the standard one. UI tests get their
+    /// own empty suite, so they never touch the person's real settings or word list.
+    static var settingsSuiteName: String? {
+        #if DEBUG
+        if isUITesting { return uiTestingSettingsSuite }
+        #endif
+        return nil
+    }
+
+    static var settingsDefaults: UserDefaults {
+        settingsSuiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
+
+    /// Where Settings keeps the vocabulary.
+    static var vocabularyStorage: VocabularyStorage {
+        VocabularyStorage(suiteName: settingsSuiteName)
+    }
+
+    /// Where Settings keeps the ElevenLabs key. UI tests use a separate Keychain item.
+    static var keychain: KeychainStore {
+        #if DEBUG
+        if isUITesting { return KeychainStore(service: uiTestingSettingsSuite) }
+        #endif
+        return KeychainStore()
+    }
+
+    #if DEBUG
+    private static let uiTestingSettingsSuite = "app.amorfati.VideoPrompt.uitesting"
+    #endif
 
     static func makeRecorder() -> any AudioRecording {
         #if DEBUG
@@ -40,7 +71,7 @@ enum AppDependencies {
         #if DEBUG
         if isUITesting { return FixtureTranscriptionFactory() }
         #endif
-        return SettingsTranscriptionServiceFactory()
+        return SettingsTranscriptionServiceFactory(defaultsSuiteName: settingsSuiteName, keychain: keychain)
     }
 }
 
@@ -88,12 +119,20 @@ final class FixtureAudioRecorder: AudioRecording {
 /// Returns a fixed transcript covering the whole recording.
 nonisolated struct FixtureTranscriptionService: TranscriptionService {
     func transcribe(_ audio: RecordedAudio) async throws -> TranscriptionOutput {
-        TranscriptionOutput(
-            provider: .appleSpeech,
-            model: "ui-test-fixture",
+        let words = ["This", "is", "fixture", "feedback", "for", "UI", "tests."]
+        let step = audio.duration / Double(words.count)
+        return TranscriptionOutput(
+            transcriber: "Fixture",
             locale: "en_US",
             segments: [
-                TranscribedSegment(text: "This is fixture feedback for UI tests.", start: 0, end: audio.duration, alignment: .providerSegment),
+                TranscribedSegment(
+                    text: words.joined(separator: " "),
+                    start: 0,
+                    end: audio.duration,
+                    words: words.enumerated().map { offset, word in
+                        TranscribedWord(text: word, start: Double(offset) * step, end: Double(offset + 1) * step, confidence: 0.9)
+                    }
+                ),
             ]
         )
     }

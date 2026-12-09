@@ -37,7 +37,7 @@ protocol AudioRecording: AnyObject {
     func cancel()
 }
 
-/// Microphone capture with `AVAudioRecorder`: 16 kHz mono 16-bit WAV, suitable for both providers.
+/// Microphone capture with `AVAudioRecorder`: 16 kHz mono 16-bit WAV.
 final class MicrophoneRecorder: AudioRecording {
     private var recorder: AVAudioRecorder?
     private var fileURL: URL?

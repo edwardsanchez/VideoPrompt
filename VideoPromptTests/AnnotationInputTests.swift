@@ -39,7 +39,7 @@ struct VideoWindowModelTests {
         return VideoWindowModel(
             source: source,
             recorder: recorder,
-            transcriptionFactory: StubTranscription(.success(TranscriptionOutput(provider: .appleSpeech, model: nil, locale: nil, segments: []))),
+            transcriptionFactory: StubTranscription(.success(TranscriptionOutput(locale: nil, segments: []))),
             frameIndexBuilder: { _ in index }
         )
     }

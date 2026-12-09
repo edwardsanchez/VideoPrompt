@@ -4,16 +4,19 @@ import Foundation
 import OSLog
 import Speech
 
-/// A run of recognized text, with its audio time range when the engine reported one.
+/// A run of recognized text, usually one word, with its audio time range and confidence when
+/// the engine reported them.
 nonisolated struct SpeechRecognitionRun: Sendable, Equatable {
     var text: String
     var start: Double?
     var end: Double?
+    var confidence: Double?
 
-    init(text: String, start: Double? = nil, end: Double? = nil) {
+    init(text: String, start: Double? = nil, end: Double? = nil, confidence: Double? = nil) {
         self.text = text
         self.start = start
         self.end = end
+        self.confidence = confidence
     }
 }
 
@@ -47,7 +50,7 @@ nonisolated enum AppleSpeechTranscriptionError: LocalizedError, Equatable {
         case .speechUnavailable:
             "On-device speech recognition isn’t available on this Mac."
         case .unsupportedLocale(let identifier):
-            "Apple Speech doesn’t support the language \(identifier). Choose OpenAI in Settings, or change the system language."
+            "Apple Speech doesn’t support the language \(identifier). Change the system language to one it supports and try again."
         case .assetsUnavailable(let identifier):
             "The speech model for \(identifier) couldn’t be installed. Check your internet connection and try again."
         case .engineFailure:
@@ -61,10 +64,12 @@ nonisolated struct AppleSpeechTranscriptionService: TranscriptionService {
     private static let logger = Logger(subsystem: "app.amorfati.VideoPrompt", category: "AppleSpeechTranscription")
 
     private let locale: Locale
+    private let vocabulary: Vocabulary
     private let engine: any SpeechRecognitionEngine
 
-    init(locale: Locale = .current, engine: any SpeechRecognitionEngine = SpeechAnalyzerEngine()) {
+    init(locale: Locale = .current, vocabulary: Vocabulary = Vocabulary(), engine: any SpeechRecognitionEngine = SpeechAnalyzerEngine()) {
         self.locale = locale
+        self.vocabulary = vocabulary
         self.engine = engine
     }
 
@@ -98,47 +103,40 @@ nonisolated struct AppleSpeechTranscriptionService: TranscriptionService {
             throw AppleSpeechTranscriptionError.engineFailure
         }
 
-        let segments = Self.segments(from: results)
+        let segments = Self.segments(from: results, vocabulary: vocabulary)
         Self.logger.debug("Recognized \(segments.count, privacy: .public) segments")
-        return TranscriptionOutput(provider: .appleSpeech, model: nil, locale: identifier, segments: segments)
+        return TranscriptionOutput(transcriber: Self.transcriberName, locale: identifier, segments: segments)
     }
 
-    private static let sentenceTerminators: Set<Character> = [".", "?", "!", "…", "。", "？", "！"]
+    static let transcriberName = "Apple Speech"
 
-    /// Converts engine results into sentence-sized segments in recording order.
+    /// Converts engine results into sentence-sized segments in recording order, with word timing.
     ///
-    /// Sentence times come from the runs' audio time ranges. A result without any timed runs
-    /// becomes one segment spanning the result's range.
-    static func segments(from results: [SpeechRecognitionResult]) -> [TranscribedSegment] {
+    /// A result without any timed runs becomes one segment spanning the result's range, without
+    /// words. An untimed run inside a timed result takes the time where the previous run ended.
+    static func segments(from results: [SpeechRecognitionResult], vocabulary: Vocabulary = Vocabulary()) -> [TranscribedSegment] {
         var segments: [TranscribedSegment] = []
         for result in results.sorted(by: { $0.start < $1.start }) {
             let hasRunTimes = result.runs.contains { $0.start != nil && $0.end != nil }
             guard hasRunTimes else {
-                appendSegment(text: result.text, start: result.start, end: result.end, to: &segments)
+                let text = vocabulary.correct(result.text).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    segments.append(TranscribedSegment(text: text, start: result.start, end: max(result.start, result.end)))
+                }
                 continue
             }
 
-            var text = ""
-            var start: Double?
-            var end: Double?
-            func flush() {
-                appendSegment(text: text, start: start ?? result.start, end: end ?? result.end, to: &segments)
-                text = ""
-                start = nil
-                end = nil
-            }
-
+            var tokens: [TimedToken] = []
+            var lastEnd = result.start
             for run in result.runs {
+                let start = run.start ?? lastEnd
+                let end = max(start, run.end ?? start)
+                lastEnd = end
                 for piece in sentencePieces(of: run.text) {
-                    text += piece
-                    if let runStart = run.start, let runEnd = run.end {
-                        start = min(start ?? runStart, runStart)
-                        end = max(end ?? runEnd, runEnd)
-                    }
-                    if endsSentence(piece) { flush() }
+                    tokens.append(TimedToken(text: piece, start: start, end: end, confidence: run.confidence))
                 }
             }
-            flush()
+            segments += SentenceBuilder.segments(from: tokens, vocabulary: vocabulary)
         }
         return segments
     }
@@ -149,27 +147,16 @@ nonisolated struct AppleSpeechTranscriptionService: TranscriptionService {
         var current = ""
         var sawTerminator = false
         for character in text {
-            if sawTerminator, !character.isWhitespace, !sentenceTerminators.contains(character) {
+            if sawTerminator, !character.isWhitespace, !SentenceBuilder.sentenceTerminators.contains(character) {
                 pieces.append(current)
                 current = ""
                 sawTerminator = false
             }
             current.append(character)
-            if sentenceTerminators.contains(character) { sawTerminator = true }
+            if SentenceBuilder.sentenceTerminators.contains(character) { sawTerminator = true }
         }
         if !current.isEmpty { pieces.append(current) }
         return pieces
-    }
-
-    private static func endsSentence(_ piece: String) -> Bool {
-        guard let last = piece.trimmingCharacters(in: .whitespacesAndNewlines).last else { return false }
-        return sentenceTerminators.contains(last)
-    }
-
-    private static func appendSegment(text: String, start: Double, end: Double, to segments: inout [TranscribedSegment]) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        segments.append(TranscribedSegment(text: trimmed, start: start, end: max(start, end), alignment: .providerSegment))
     }
 }
 
@@ -217,7 +204,7 @@ nonisolated struct SpeechAnalyzerEngine: SpeechRecognitionEngine {
     }
 
     private static func makeTranscriber(locale: Locale) -> SpeechTranscriber {
-        SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+        SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange, .transcriptionConfidence])
     }
 
     private static func collect(_ results: SpeechTranscriber.Results) async throws -> [SpeechRecognitionResult] {
@@ -233,7 +220,13 @@ nonisolated struct SpeechAnalyzerEngine: SpeechRecognitionEngine {
         let runs = text.runs.map { run in
             let runText = String(text[run.range].characters)
             let range = run[AttributeScopes.SpeechAttributes.TimeRangeAttribute.self]
-            return SpeechRecognitionRun(text: runText, start: range.flatMap { seconds($0.start) }, end: range.flatMap { seconds($0.end) })
+            let confidence = run[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self]
+            return SpeechRecognitionRun(
+                text: runText,
+                start: range.flatMap { seconds($0.start) },
+                end: range.flatMap { seconds($0.end) },
+                confidence: confidence
+            )
         }
         return SpeechRecognitionResult(
             start: seconds(result.range.start) ?? 0,

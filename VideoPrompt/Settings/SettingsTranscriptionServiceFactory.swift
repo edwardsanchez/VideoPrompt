@@ -1,6 +1,7 @@
 import Foundation
 
-/// Creates the transcription service chosen in Settings, reading the OpenAI key from Keychain.
+/// Creates the transcription service chosen in Settings, with the saved vocabulary and, for
+/// ElevenLabs, the API key from Keychain.
 nonisolated struct SettingsTranscriptionServiceFactory: TranscriptionServiceFactory {
     /// `nil` reads `UserDefaults.standard`; tests pass a throwaway suite.
     var defaultsSuiteName: String?
@@ -15,21 +16,22 @@ nonisolated struct SettingsTranscriptionServiceFactory: TranscriptionServiceFact
 
     /// The provider selected in Settings, defaulting to Apple Speech.
     @MainActor
-    var selectedProvider: TranscriptionProviderKind {
+    var selectedProvider: TranscriptionProvider {
         let defaults = defaultsSuiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
-        return defaults.string(forKey: TranscriptionProviderKind.defaultsKey)
-            .flatMap(TranscriptionProviderKind.init(rawValue:)) ?? .appleSpeech
+        return defaults.string(forKey: TranscriptionProvider.defaultsKey)
+            .flatMap(TranscriptionProvider.init(rawValue:)) ?? .appleSpeech
     }
 
     @MainActor
     func makeService() throws -> any TranscriptionService {
+        let vocabulary = Vocabulary(terms: VocabularyStorage(suiteName: defaultsSuiteName).load())
         switch selectedProvider {
         case .appleSpeech:
-            return AppleSpeechTranscriptionService()
-        case .openAI:
+            return AppleSpeechTranscriptionService(vocabulary: vocabulary)
+        case .elevenLabs:
             let key = try keychain.read()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !key.isEmpty else { throw OpenAITranscriptionError.missingAPIKey }
-            return OpenAITranscriptionService(apiKey: key, httpClient: httpClient)
+            guard !key.isEmpty else { throw ElevenLabsTranscriptionError.missingAPIKey }
+            return ElevenLabsTranscriptionService(apiKey: key, vocabulary: vocabulary, httpClient: httpClient)
         }
     }
 }

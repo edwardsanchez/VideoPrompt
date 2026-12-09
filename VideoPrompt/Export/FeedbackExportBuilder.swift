@@ -27,6 +27,15 @@ nonisolated enum FeedbackExportBuilder {
             )
         }
 
+        func span(_ span: SourceSpan) -> FeedbackExport.SourceSpan {
+            FeedbackExport.SourceSpan(
+                audioStartSeconds: round(span.recordingStart, places: 3),
+                audioEndSeconds: round(span.recordingEnd, places: 3),
+                start: position(span.sourceStart),
+                end: position(span.sourceEnd)
+            )
+        }
+
         let segments = transcription.segments
             .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .sorted { ($0.start, $0.end) < ($1.start, $1.end) }
@@ -37,13 +46,13 @@ nonisolated enum FeedbackExportBuilder {
                     text: segment.text.trimmingCharacters(in: .whitespacesAndNewlines),
                     audioStartSeconds: round(segment.start, places: 3),
                     audioEndSeconds: round(segment.end, places: 3),
-                    alignment: segment.alignment.rawValue,
-                    sourceSpans: capture.timeline.spans(from: segment.start, to: segment.end).map { span in
-                        FeedbackExport.SourceSpan(
-                            audioStartSeconds: round(span.recordingStart, places: 3),
-                            audioEndSeconds: round(span.recordingEnd, places: 3),
-                            start: position(span.sourceStart),
-                            end: position(span.sourceEnd)
+                    sourceSpans: capture.timeline.spans(from: segment.start, to: segment.end).map(span),
+                    words: segment.words.map { word in
+                        FeedbackExport.Word(
+                            text: word.text,
+                            audioStartSeconds: round(word.start, places: 3),
+                            audioEndSeconds: round(word.end, places: 3),
+                            confidence: word.confidence.map { round($0, places: 3) }
                         )
                     }
                 )
@@ -73,11 +82,6 @@ nonisolated enum FeedbackExportBuilder {
                 return exported
             }
 
-        let alignments = Set(transcription.segments.map(\.alignment))
-        let alignment = alignments.count == 1 ? alignments.first!.rawValue
-            : alignments.isEmpty ? defaultAlignment(for: transcription.provider).rawValue
-            : "mixed"
-
         return FeedbackExport(
             schemaVersion: FeedbackExport.currentSchemaVersion,
             generator: generator,
@@ -86,7 +90,10 @@ nonisolated enum FeedbackExportBuilder {
                 "audio*Seconds values are elapsed time in the feedback recording, not source video time.",
                 "Source positions give the source video time, an HH:MM:SS.mmm timestamp, and a one-based frame number in presentation order.",
                 "sourceSpans list every source location visited while a segment was spoken, in the order visited. A span whose start and end match means playback was paused there.",
+                "navigation lists the same kind of spans for the whole recording, including silences, so it shows what was watched, stepped or scrubbed before something was said.",
+                "words time each spoken word in recording time. confidence, from 0 to 1, is the speech engine's certainty; treat low-confidence words, especially negations, as possibly misheard.",
                 "Mark coordinates are normalized to the visible video image: x and y run from 0 to 1 with the origin at the top left.",
+                "To see what a mark points at, take the frame at its source.seconds from the video and draw the mark on it. The videoprompt-feedback agent skill does this for every referenced frame, if you have it.",
             ],
             source: FeedbackExport.Source(
                 fileName: source.fileName,
@@ -100,13 +107,12 @@ nonisolated enum FeedbackExportBuilder {
             recording: FeedbackExport.Recording(
                 startedAt: capture.startedAt,
                 durationSeconds: round(capture.audio.duration, places: 3),
-                transcriptionProvider: transcription.provider.rawValue,
-                transcriptionModel: transcription.model,
                 locale: transcription.locale,
-                alignment: alignment
+                transcriber: transcription.transcriber
             ),
             transcript: segments,
-            marks: marks
+            marks: marks,
+            navigation: capture.timeline.spans(from: 0, to: capture.audio.duration).map(span)
         )
     }
 
@@ -123,10 +129,6 @@ nonisolated enum FeedbackExportBuilder {
                       timeZone: .current, calendar: Calendar(identifier: .gregorian))
         )
         return "\(base) Feedback \(stamp).json"
-    }
-
-    private static func defaultAlignment(for provider: TranscriptionProviderKind) -> TranscriptAlignment {
-        provider == .openAI ? .appChunk : .providerSegment
     }
 
     private static func exportPoint(_ point: NormalizedPoint) -> FeedbackExport.Point {

@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Keys are sorted in the encoded file, so the same capture always produces the same bytes.
 nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 3
 
     var schemaVersion: Int
     var generator: String
@@ -14,6 +14,9 @@ nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
     var recording: Recording
     var transcript: [TranscriptSegment]
     var marks: [Mark]
+    /// Everything on screen from the start of the recording to its end, in order, including
+    /// stretches where nobody was talking.
+    var navigation: [SourceSpan]
 
     struct Source: Codable, Equatable, Sendable {
         var fileName: String
@@ -29,12 +32,10 @@ nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
     struct Recording: Codable, Equatable, Sendable {
         var startedAt: Date
         var durationSeconds: Double
-        var transcriptionProvider: String
-        var transcriptionModel: String?
+        /// The speech recognition locale or language, such as `en-US`.
         var locale: String?
-        /// `provider-segment` when the speech engine reported timing for each segment,
-        /// `app-chunk` when the app timed bounded speech chunks and the provider returned text only.
-        var alignment: String
+        /// The speech engine, such as `Apple Speech` or `ElevenLabs scribe_v3`.
+        var transcriber: String?
     }
 
     /// A position in the source video.
@@ -46,7 +47,7 @@ nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
         var frame: Int?
     }
 
-    /// A continuous stretch of the source watched while a segment was spoken.
+    /// A continuous stretch of the source on screen during part of the recording.
     struct SourceSpan: Codable, Equatable, Sendable {
         var audioStartSeconds: Double
         var audioEndSeconds: Double
@@ -59,9 +60,18 @@ nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
         var text: String
         var audioStartSeconds: Double
         var audioEndSeconds: Double
-        var alignment: String
         /// Source locations in the order they were visited while this segment was spoken.
         var sourceSpans: [SourceSpan]
+        /// The segment's words with their timing. Empty when the engine didn't time words.
+        var words: [Word]
+    }
+
+    struct Word: Codable, Equatable, Sendable {
+        var text: String
+        var audioStartSeconds: Double
+        var audioEndSeconds: Double
+        /// From 0 to 1, when the speech engine reports it.
+        var confidence: Double?
     }
 
     struct Point: Codable, Equatable, Sendable {

@@ -39,10 +39,8 @@ struct AppleSpeechLiveTests {
         let output = try await service.transcribe(RecordedAudio(url: url, duration: duration))
 
         let text = output.segments.map(\.text).joined(separator: " ").lowercased()
-        #expect(output.provider == .appleSpeech)
         #expect(text.contains("save button"))
         #expect(text.contains("top right"))
-        #expect(output.segments.allSatisfy { $0.alignment == .providerSegment })
         #expect(output.segments.allSatisfy { $0.start >= 0 && $0.end <= duration + 0.5 && $0.start <= $0.end })
         #expect(output.segments == output.segments.sorted { $0.start < $1.start })
     }

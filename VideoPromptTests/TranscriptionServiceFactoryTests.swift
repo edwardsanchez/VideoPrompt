@@ -10,7 +10,7 @@ struct TranscriptionServiceFactoryTests {
     private func factory(provider: String?, keychain: KeychainStore) -> SettingsTranscriptionServiceFactory {
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
-        if let provider { defaults.set(provider, forKey: TranscriptionProviderKind.defaultsKey) }
+        if let provider { defaults.set(provider, forKey: TranscriptionProvider.defaultsKey) }
         return SettingsTranscriptionServiceFactory(defaultsSuiteName: suiteName, keychain: keychain)
     }
 
@@ -25,28 +25,28 @@ struct TranscriptionServiceFactoryTests {
 
     @Test func unknownStoredValueFallsBackToAppleSpeech() throws {
         let keychain = ThrowawayKeychain()
-        let factory = factory(provider: "whisper", keychain: keychain.store)
+        let factory = factory(provider: "openai", keychain: keychain.store)
         defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
 
         #expect(try factory.makeService() is AppleSpeechTranscriptionService)
     }
 
-    @Test func openAIWithKeyMakesOpenAIService() throws {
+    @Test func elevenLabsWithKeyMakesElevenLabsService() throws {
         let keychain = ThrowawayKeychain()
-        try keychain.store.save("sk-test")
-        let factory = factory(provider: TranscriptionProviderKind.openAI.rawValue, keychain: keychain.store)
+        try keychain.store.save("xi-test")
+        let factory = factory(provider: TranscriptionProvider.elevenLabs.rawValue, keychain: keychain.store)
         defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
 
-        #expect(factory.selectedProvider == .openAI)
-        #expect(try factory.makeService() is OpenAITranscriptionService)
+        #expect(factory.selectedProvider == .elevenLabs)
+        #expect(try factory.makeService() is ElevenLabsTranscriptionService)
     }
 
-    @Test func openAIWithoutKeyThrowsMissingKey() {
+    @Test func elevenLabsWithoutKeyThrowsMissingKey() {
         let keychain = ThrowawayKeychain()
-        let factory = factory(provider: TranscriptionProviderKind.openAI.rawValue, keychain: keychain.store)
+        let factory = factory(provider: TranscriptionProvider.elevenLabs.rawValue, keychain: keychain.store)
         defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
 
-        #expect(throws: OpenAITranscriptionError.missingAPIKey) {
+        #expect(throws: ElevenLabsTranscriptionError.missingAPIKey) {
             try factory.makeService()
         }
     }

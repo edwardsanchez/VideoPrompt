@@ -44,11 +44,28 @@ struct AppleSpeechSegmentConversionTests {
 
         let segments = AppleSpeechTranscriptionService.segments(from: [result])
 
-        #expect(segments == [
-            TranscribedSegment(text: "Make the logo bigger.", start: 1.0, end: 2.4, alignment: .providerSegment),
-            TranscribedSegment(text: "Why is this blue?", start: 3.0, end: 4.0, alignment: .providerSegment),
-            TranscribedSegment(text: "Fix it", start: 4.5, end: 5.1, alignment: .providerSegment),
+        #expect(segments.map(\.text) == ["Make the logo bigger.", "Why is this blue?", "Fix it"])
+        #expect(segments.map(\.start) == [1.0, 3.0, 4.5])
+        #expect(segments.map(\.end) == [2.4, 4.0, 5.1])
+        #expect(segments[0].words == [
+            TranscribedWord(text: "Make", start: 1.0, end: 1.3),
+            TranscribedWord(text: "the", start: 1.3, end: 1.5),
+            TranscribedWord(text: "logo", start: 1.5, end: 1.9),
+            TranscribedWord(text: "bigger.", start: 1.9, end: 2.4),
         ])
+        #expect(segments[2].words.map(\.text) == ["Fix", "it"])
+    }
+
+    @Test func keepsEachWordsConfidence() {
+        let result = SpeechRecognitionResult(start: 0, end: 2, runs: [
+            Run(text: "They", start: 0.1, end: 0.4, confidence: 0.9),
+            Run(text: " shouldn't", start: 0.4, end: 0.9, confidence: 0.41),
+            Run(text: " fade.", start: 0.9, end: 1.3),
+        ])
+
+        let words = AppleSpeechTranscriptionService.segments(from: [result]).flatMap(\.words)
+
+        #expect(words.map(\.confidence) == [0.9, 0.41, nil])
     }
 
     @Test func splitsSentencesInsideOneRun() {
@@ -60,6 +77,7 @@ struct AppleSpeechSegmentConversionTests {
         let segments = AppleSpeechTranscriptionService.segments(from: [result])
 
         #expect(segments.map(\.text) == ["Okay.", "Next shot!"])
+        #expect(segments[1].words.map(\.text) == ["Next", "shot!"])
         #expect(segments.map(\.start) == [0.5, 0.5])
         #expect(segments.map(\.end) == [1.5, 2.0])
     }
@@ -69,10 +87,10 @@ struct AppleSpeechSegmentConversionTests {
 
         let segments = AppleSpeechTranscriptionService.segments(from: [result])
 
-        #expect(segments == [TranscribedSegment(text: "One. Two.", start: 2, end: 5, alignment: .providerSegment)])
+        #expect(segments == [TranscribedSegment(text: "One. Two.", start: 2, end: 5)])
     }
 
-    @Test func untimedRunsInsideATimedSentenceUseTimedNeighbors() {
+    @Test func untimedRunsTakeTheTimeThePreviousRunEnded() {
         let result = SpeechRecognitionResult(start: 0, end: 4, runs: [
             Run(text: "Hello", start: 1, end: 1.5),
             Run(text: " "),
@@ -82,10 +100,11 @@ struct AppleSpeechSegmentConversionTests {
 
         let segments = AppleSpeechTranscriptionService.segments(from: [result])
 
-        #expect(segments == [
-            TranscribedSegment(text: "Hello there.", start: 1, end: 2, alignment: .providerSegment),
-            TranscribedSegment(text: "Um", start: 0, end: 4, alignment: .providerSegment),
-        ])
+        #expect(segments.map(\.text) == ["Hello there.", "Um"])
+        #expect(segments[0].words.map(\.text) == ["Hello", "there."])
+        #expect(segments[0].words.map(\.start) == [1, 1.6])
+        #expect(segments[1].start == 2)
+        #expect(segments[1].end == 2)
     }
 
     @Test func dropsEmptyResultsAndSortsByStart() {
@@ -117,11 +136,30 @@ struct AppleSpeechTranscriptionServiceTests {
         let output = try await service.transcribe(recording)
 
         #expect(output == TranscriptionOutput(
-            provider: .appleSpeech,
-            model: nil,
+            transcriber: "Apple Speech",
             locale: "en-US",
-            segments: [TranscribedSegment(text: "Looks good.", start: 0.2, end: 1.1, alignment: .providerSegment)]
+            segments: [TranscribedSegment(text: "Looks good.", start: 0.2, end: 1.1, words: [
+                TranscribedWord(text: "Looks", start: 0.2, end: 0.6),
+                TranscribedWord(text: "good.", start: 0.6, end: 1.1),
+            ])]
         ))
+    }
+
+    @Test func appliesVocabularyToSegments() async throws {
+        let engine = StubSpeechEngine(results: [
+            SpeechRecognitionResult(start: 0, end: 3, runs: [
+                SpeechRecognitionRun(text: "Open it in Jeff.", start: 0.2, end: 1.4),
+                SpeechRecognitionRun(text: " Then jeff's timeline.", start: 1.6, end: 2.8),
+            ]),
+        ])
+        let vocabulary = Vocabulary(terms: [VocabularyTerm(word: "Jev", heardAs: "Jeff")])
+        let service = AppleSpeechTranscriptionService(locale: Locale(identifier: "en_US"), vocabulary: vocabulary, engine: engine)
+
+        let output = try await service.transcribe(recording)
+
+        #expect(output.segments.map(\.text) == ["Open it in Jev.", "Then Jev's timeline."])
+        #expect(output.segments.map(\.start) == [0.2, 1.6])
+        #expect(output.segments[0].words.map(\.text) == ["Open it in Jev."])
     }
 
     @Test func unavailableSpeechThrows() async {

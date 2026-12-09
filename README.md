@@ -33,8 +33,13 @@ The point is to give an agent the same context a person sitting beside you would
 - **Speech aligned to the video.** VideoPrompt keeps a timeline of where you were in the
   video while you spoke. Speech while paused points at that frame. If you scrub backward
   mid-sentence, that sentence keeps both locations, in the order you visited them.
-- **On-device transcription by default.** Apple's `SpeechAnalyzer` runs locally. You can
-  optionally switch to OpenAI's `gpt-transcribe`. Your API key is stored in the Keychain.
+- **On-device transcription, or ElevenLabs.** Apple's `SpeechAnalyzer` runs on your Mac,
+  so your voice never leaves it. For better accuracy, you can switch to ElevenLabs Scribe
+  with your own API key.
+- **Every word timed.** Each word carries its time and the engine's confidence, so an agent
+  can tell which word you were saying when you clicked, and which words may be misheard.
+- **Your own vocabulary.** Teach it names and terms it mishears, such as a tool called
+  "Jev" that it writes as "Jeff".
 - **One file per recording.** A pretty-printed, deterministic JSON file, saved next to the
   video by default.
 
@@ -43,9 +48,9 @@ The point is to give an agent the same context a person sitting beside you would
 - macOS 27.2 or later on Apple silicon
 - Xcode 27 or later to build
 - A microphone
+- Optional: an ElevenLabs API key, to transcribe with ElevenLabs
 - For on-device transcription, the speech model for your language. macOS downloads it the
   first time it's needed.
-- Optional: an OpenAI API key, to use OpenAI transcription
 
 ## Build and run
 
@@ -101,21 +106,38 @@ lets you retry, save, or discard it. Each new recording is saved to its own file
 The Playback and Feedback menus list the same commands. They act on the front video
 window.
 
-## Transcription providers
+## Transcription and vocabulary
 
-Choose a provider in **VideoPrompt › Settings…**.
+Choose the engine in **VideoPrompt › Settings…** (⌘,):
 
-| | Apple Speech (default) | OpenAI |
-| --- | --- | --- |
-| Where it runs | On your Mac | OpenAI's API |
-| What's sent | Nothing | Only the recorded microphone audio |
-| Model | `SpeechTranscriber` | `gpt-transcribe` |
-| Timing | Segments timed by the speech engine (`provider-segment`) | Speech split at pauses and timed by the app (`app-chunk`) |
-| Setup | The language model downloads automatically | Paste an API key. It's stored in your Keychain. |
+- **Apple Speech** (the default) transcribes on your Mac with `SpeechAnalyzer` and
+  `SpeechTranscriber`. Nothing is uploaded.
+- **ElevenLabs Scribe** uploads only the voice recording to ElevenLabs and transcribes it
+  with `scribe_v3`. It's usually more accurate with fast speech, jargon and words like
+  "shouldn't". Paste your API key in Settings; it's stored in your Keychain. The video
+  never leaves your Mac.
 
-`gpt-transcribe` returns text without timestamps. With OpenAI selected, VideoPrompt splits
-the recording at pauses, sends each chunk separately, and times each chunk itself. Chunks
-are at most 30 seconds long.
+Both engines time every word and report how confident they are, and VideoPrompt saves
+both in the feedback file. Sentence times line each sentence up with the video, and word
+times let an agent see exactly which word you were saying when you clicked.
+
+Speech recognition doesn't know made-up names, product names, or jargon. Add them to the
+vocabulary in Settings:
+
+| Replace | With |
+| --- | --- |
+| Jeff | Jev |
+| Quillo, quill oh | Quillow |
+
+After transcribing, VideoPrompt replaces every word in the Replace column with your word. Matching
+ignores case and only matches whole words, so "Jeff's" becomes "Jev's" but "Jefferson" is
+left alone. Separate several forms with commas. Keep in mind that a replacement applies
+everywhere: with the row above, a real "Jeff" also becomes "Jev".
+
+With ElevenLabs, every word in the With column is also sent as a keyterm, so Scribe knows
+how to spell it, and the Replace column is optional. Apple's speech framework can take a
+list of hint words too, but in testing, `SpeechTranscriber` ignored them, so with Apple
+Speech the replacements do the work.
 
 ## The feedback file
 
@@ -135,15 +157,22 @@ produces the same bytes. Here is a shortened example:
       "source" : { "frame" : 1041, "seconds" : 17.336755, "timestamp" : "00:00:17.337" }
     }
   ],
+  "navigation" : [
+    {
+      "audioEndSeconds" : 4.9,
+      "audioStartSeconds" : 0,
+      "end" : { "frame" : 1235, "seconds" : 20.5707, "timestamp" : "00:00:20.571" },
+      "start" : { "frame" : 1180, "seconds" : 19.6541, "timestamp" : "00:00:19.654" }
+    }
+  ],
   "notes" : [ "…short explanations of the fields, for the agent…" ],
   "recording" : {
-    "alignment" : "provider-segment",
     "durationSeconds" : 61.74,
     "locale" : "en-US",
     "startedAt" : "2026-12-07T23:31:41Z",
-    "transcriptionProvider" : "apple-speech"
+    "transcriber" : "Apple Speech"
   },
-  "schemaVersion" : 1,
+  "schemaVersion" : 3,
   "source" : {
     "duration" : "00:01:12.000",
     "durationSeconds" : 72,
@@ -155,7 +184,6 @@ produces the same bytes. Here is a shortened example:
   },
   "transcript" : [
     {
-      "alignment" : "provider-segment",
       "audioEndSeconds" : 8.1,
       "audioStartSeconds" : 4.9,
       "index" : 0,
@@ -173,7 +201,12 @@ produces the same bytes. Here is a shortened example:
           "start" : { "frame" : 1041, "seconds" : 17.336755, "timestamp" : "00:00:17.337" }
         }
       ],
-      "text" : "I want this to move from here to here."
+      "text" : "I want this to move from here to here.",
+      "words" : [
+        { "audioEndSeconds" : 5.12, "audioStartSeconds" : 4.9, "confidence" : 0.98, "text" : "I" },
+        { "audioEndSeconds" : 5.4, "audioStartSeconds" : 5.12, "confidence" : 0.97, "text" : "want" },
+        "…"
+      ]
     }
   ]
 }
@@ -188,20 +221,24 @@ How to read it:
   spoken, in the order you visited them. A span whose start and end are equal means
   playback was paused on that frame. In the example, the speaker paused on frame 1235, then
   scrubbed back to frame 1041 mid-sentence.
+- **`words`** time each word of a sentence in recording time. `confidence` runs from 0 to 1
+  when the engine reports it; low values mark words that may be misheard.
+- **`navigation`** lists the same kind of spans for the whole recording, including the
+  silences between sentences, so it shows what you stepped or scrubbed through before you
+  started talking.
 - **Marks** record when they were made (`audioTimeSeconds`) and which frame they're
   anchored to (`source`). Coordinates are normalized to the visible video image: `x` and
   `y` run from 0 to 1, with the origin at the top left. Letterboxing isn't included. A
   `point` mark has `x` and `y`; a `rectangle` mark has its top-left `x` and `y` plus
   `width` and `height`.
-- **`alignment`** is `provider-segment` when the speech engine timed each segment, and
-  `app-chunk` when the app timed chunks of speech itself (OpenAI).
 
 ## Privacy
 
-- With Apple Speech, audio never leaves your Mac.
-- With OpenAI, only the recorded microphone audio is uploaded. Video frames are never sent.
-- The API key is stored in your Keychain, never in files or logs. Logs never include audio,
-  transcripts, or file paths.
+- With Apple Speech, audio is transcribed on your Mac and never uploaded. With ElevenLabs,
+  only the voice recording is uploaded to ElevenLabs, along with your vocabulary words.
+  The video is never uploaded.
+- The ElevenLabs API key is stored in your Keychain.
+- Logs never include audio, transcripts, vocabulary, or file paths.
 - Recorded audio is stored in a temporary folder and deleted after you save or discard the
   feedback.
 - The feedback file includes the video's full path (`source.path`), so your agent can find
@@ -219,9 +256,9 @@ The code is grouped by feature under `VideoPrompt/`:
 | `Annotation` | Mark types, the drawing overlay, coordinate mapping |
 | `Timeline` | Mapping recording time to video time |
 | `Capture` | Microphone recording and the recording lifecycle |
-| `Transcription` | Apple Speech and OpenAI providers, speech chunking |
+| `Transcription` | Apple Speech and ElevenLabs transcription, and vocabulary correction |
 | `Export` | The JSON schema, builder, and save document |
-| `Settings` | Provider choice and Keychain storage |
+| `Settings` | The speech engine, the ElevenLabs key, and the vocabulary list |
 
 The app is written in Swift 6 with strict concurrency. It uses SwiftUI, AVFoundation, and
 the Speech framework. [`AGENTS.md`](AGENTS.md) describes the project's conventions for
@@ -235,15 +272,17 @@ xcodebuild test -project VideoPrompt.xcodeproj -scheme VideoPrompt \
 ```
 
 - **Unit tests** use Swift Testing. They generate their own constant- and variable-frame-rate
-  clips, so no fixture videos are checked in. External providers are replaced with test
-  fakes.
+  clips, so no fixture videos are checked in. The speech engine and ElevenLabs' server are
+  replaced with test fakes, so no test uploads anything.
 - **UI tests** use XCTest. They launch the app with a stand-in microphone and transcriber,
-  then open a video, draw all three mark types, and save two recordings.
+  then open a video, place points and rectangles, and save two recordings. They also
+  add and remove vocabulary rows and choose ElevenLabs in Settings, using a separate store
+  and Keychain item from your real ones.
 - **Live speech test.** One test runs the real on-device recognizer on synthesized speech.
   It runs only when the speech model is installed, or when
   `TEST_RUNNER_VIDEOPROMPT_LIVE_SPEECH=1` is set.
 
 ## Status
 
-VideoPrompt is an early prototype. The feedback format (`schemaVersion` 1) may still
+VideoPrompt is an early prototype. The feedback format (`schemaVersion` 3) may still
 change.

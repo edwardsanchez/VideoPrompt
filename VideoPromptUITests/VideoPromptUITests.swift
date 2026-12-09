@@ -57,6 +57,71 @@ final class VideoPromptUITests: XCTestCase {
 
     // MARK: Full workflow
 
+    // MARK: Settings
+
+    @MainActor
+    func testVocabularyRowsCanBeAddedAndRemoved() throws {
+        let app = launchApp(hasSeenGuide: true)
+        app.typeKey(",", modifierFlags: .command)
+
+        let add = app.buttons["settings.vocabulary.add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5), "Settings shows the vocabulary list")
+        XCTAssertTrue(app.descendants(matching: .any)["settings.vocabulary.empty"].firstMatch.exists, "The list starts empty")
+
+        add.click()
+        app.typeText("Jeff")
+        let word = app.textFields["settings.vocabulary.word"].firstMatch
+        XCTAssertTrue(word.waitForExistence(timeout: 2))
+        word.click()
+        word.typeText("Jev")
+        add.click()
+        app.typeText("Quillow")
+
+        let words = app.textFields.matching(identifier: "settings.vocabulary.word")
+        let heard = app.textFields.matching(identifier: "settings.vocabulary.heardAs")
+        XCTAssertEqual(words.count, 2)
+        XCTAssertEqual(heard.element(boundBy: 0).value as? String, "Jeff", "A new row's Replace field is focused")
+        XCTAssertEqual(words.element(boundBy: 0).value as? String, "Jev")
+        XCTAssertEqual(heard.element(boundBy: 1).value as? String, "Quillow")
+        attachScreenshot(app, name: "Vocabulary settings")
+
+        app.buttons.matching(identifier: "settings.vocabulary.remove").element(boundBy: 1).click()
+        XCTAssertEqual(words.count, 1)
+        XCTAssertEqual(words.element(boundBy: 0).value as? String, "Jev")
+    }
+
+    @MainActor
+    func testChoosingElevenLabsAsksForAnAPIKey() throws {
+        let app = launchApp(hasSeenGuide: true)
+        app.typeKey(",", modifierFlags: .command)
+
+        let provider = app.popUpButtons["settings.provider"].firstMatch
+        XCTAssertTrue(provider.waitForExistence(timeout: 5), "Settings shows the engine choice")
+        XCTAssertFalse(app.secureTextFields["settings.apiKey"].exists, "Apple Speech needs no key")
+
+        provider.click()
+        app.menuItems["ElevenLabs Scribe"].click()
+        let key = app.secureTextFields["settings.apiKey"].firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 2), "ElevenLabs asks for a key")
+        let status = app.staticTexts["settings.apiKeyStatus"].firstMatch
+        func waitForStatus(_ text: String) {
+            expectation(for: NSPredicate(format: "label == %@ OR value == %@", text, text), evaluatedWith: status)
+            waitForExpectations(timeout: 3)
+        }
+        waitForStatus("No key saved")
+
+        key.click()
+        key.typeText("xi-uitest\r")
+        waitForStatus("Saved in Keychain")
+        attachScreenshot(app, name: "ElevenLabs settings")
+
+        app.buttons["settings.removeKey"].click()
+        waitForStatus("No key saved")
+        provider.click()
+        app.menuItems["Apple Speech (on this Mac)"].click()
+        XCTAssertFalse(app.secureTextFields["settings.apiKey"].waitForExistence(timeout: 1))
+    }
+
     @MainActor
     func testOpenPlayAnnotateAndSaveTwoRecordings() throws {
         let videoURL = workDirectory.appending(path: "Sample Clip.mov")

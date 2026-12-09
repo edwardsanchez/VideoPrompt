@@ -87,8 +87,8 @@ final class CaptureHarness {
         now: { [unowned self] in self.clock }
     )
 
-    init(segments: [TranscribedSegment], provider: TranscriptionProviderKind = .appleSpeech, model: String? = nil) {
-        transcription = StubTranscription(.success(TranscriptionOutput(provider: provider, model: model, locale: "en_US", segments: segments)))
+    init(segments: [TranscribedSegment]) {
+        transcription = StubTranscription(.success(TranscriptionOutput(locale: "en_US", segments: segments)))
     }
 
     /// Source time of a one-based frame number.
@@ -122,7 +122,7 @@ struct FeedbackCaptureTests {
     @Test("Talking while paused keeps pointing at the paused frame")
     func pausedSpeechStaysOnFrame() async throws {
         let harness = CaptureHarness(segments: [
-            TranscribedSegment(text: "This button is misaligned.", start: 0.4, end: 8.0, alignment: .providerSegment),
+            TranscribedSegment(text: "This button is misaligned.", start: 0.4, end: 8.0),
         ])
         harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 1300), rate: 0)
 
@@ -146,8 +146,8 @@ struct FeedbackCaptureTests {
     @Test("A backward scrub mid-comment keeps both locations in visit order")
     func backwardScrubPreservesBothAnchors() async throws {
         let harness = CaptureHarness(segments: [
-            TranscribedSegment(text: "Here, and compare it with the earlier screen.", start: 1.0, end: 6.0, alignment: .providerSegment),
-            TranscribedSegment(text: "That one is right.", start: 6.5, end: 8.0, alignment: .providerSegment),
+            TranscribedSegment(text: "Here, and compare it with the earlier screen.", start: 1.0, end: 6.0),
+            TranscribedSegment(text: "That one is right.", start: 6.5, end: 8.0),
         ])
         harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 1300), rate: 0)
 
@@ -164,10 +164,58 @@ struct FeedbackCaptureTests {
         #expect(export.transcript[1].sourceSpans.map(\.start.frame) == [900])
     }
 
+    @Test("Words, their confidence and the engine are exported with each sentence")
+    func wordsAreExported() async throws {
+        let harness = CaptureHarness(segments: [
+            TranscribedSegment(text: "They shouldn't fade.", start: 1.0, end: 2.2, words: [
+                TranscribedWord(text: "They", start: 1.0, end: 1.31234, confidence: 0.95),
+                TranscribedWord(text: "shouldn't", start: 1.31234, end: 1.8, confidence: 0.412345),
+                TranscribedWord(text: "fade.", start: 1.8, end: 2.2),
+            ]),
+        ])
+        harness.transcription.result = .success(TranscriptionOutput(
+            transcriber: "ElevenLabs scribe_v3", locale: "eng", segments: try harness.transcription.result.get().segments
+        ))
+
+        let export = try await harness.record { harness.recorder.currentTime = 3 }
+        let data = try #require(harness.capture.exportDocument?.data)
+        let text = try #require(String(data: data, encoding: .utf8))
+
+        #expect(export.recording.transcriber == "ElevenLabs scribe_v3")
+        let words = try #require(export.transcript.first?.words)
+        #expect(words.map(\.text) == ["They", "shouldn't", "fade."])
+        #expect(words.map(\.audioStartSeconds) == [1.0, 1.312, 1.8])
+        #expect(words.map(\.confidence) == [0.95, 0.412, nil])
+        // A missing confidence is left out rather than written as null.
+        #expect(!text.contains("\"confidence\" : null"))
+    }
+
+    @Test("Navigation covers the whole recording, including silent stepping between sentences")
+    func navigationIncludesSilences() async throws {
+        let harness = CaptureHarness(segments: [
+            TranscribedSegment(text: "First.", start: 0.5, end: 1.5),
+            TranscribedSegment(text: "This transition.", start: 6.0, end: 7.0),
+        ])
+        harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 100), rate: 0)
+
+        let export = try await harness.record {
+            harness.move(toFrame: 101, at: 2.0)
+            harness.move(toFrame: 102, at: 3.0)
+            harness.move(toFrame: 103, at: 4.0)
+            harness.recorder.currentTime = 8.0
+        }
+
+        #expect(export.navigation.map(\.start.frame) == [100, 101, 102, 103])
+        #expect(export.navigation.first?.audioStartSeconds == 0)
+        #expect(export.navigation.last?.audioEndSeconds == 8.0)
+        // The sentences only see what was on screen while they were spoken.
+        #expect(export.transcript.map { $0.sourceSpans.map(\.start.frame) } == [[100], [103]])
+    }
+
     @Test("Speech during playback spans the frames that played")
     func playingSpeechSpansPlayedRange() async throws {
         let harness = CaptureHarness(segments: [
-            TranscribedSegment(text: "Watch the spinner.", start: 2.0, end: 4.0, alignment: .providerSegment),
+            TranscribedSegment(text: "Watch the spinner.", start: 2.0, end: 4.0),
         ])
         harness.playback = PlaybackSnapshot(time: 10, rate: 1)
 
@@ -226,7 +274,7 @@ struct FeedbackCaptureTests {
     @Test("Consecutive recordings on one video produce separate exports")
     func consecutiveRecordingsExportSeparately() async throws {
         let harness = CaptureHarness(segments: [
-            TranscribedSegment(text: "Feedback.", start: 0, end: 1, alignment: .providerSegment),
+            TranscribedSegment(text: "Feedback.", start: 0, end: 1),
         ])
         let directory = FileManager.default.temporaryDirectory.appending(path: "VideoPromptTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -290,25 +338,23 @@ struct FeedbackCaptureTests {
         #expect(!harness.capture.canStartRecording)
         #expect(harness.capture.marks.count == 1)
 
-        harness.transcription.result = .success(TranscriptionOutput(provider: .openAI, model: "gpt-transcribe", locale: nil, segments: [
-            TranscribedSegment(text: "Second try.", start: 0.2, end: 1.8, alignment: .appChunk),
+        harness.transcription.result = .success(TranscriptionOutput(locale: "en-GB", segments: [
+            TranscribedSegment(text: "Second try.", start: 0.2, end: 1.8),
         ]))
         harness.capture.retryTranscription()
         await harness.capture.waitForFinalization()
 
         #expect(harness.capture.phase == .readyToSave)
         let export = try FeedbackExport.decoder().decode(FeedbackExport.self, from: try #require(harness.capture.exportDocument?.data))
-        #expect(export.recording.transcriptionProvider == "openai")
-        #expect(export.recording.transcriptionModel == "gpt-transcribe")
-        #expect(export.recording.alignment == "app-chunk")
-        #expect(export.transcript.first?.alignment == "app-chunk")
+        #expect(export.recording.locale == "en-GB")
+        #expect(export.transcript.map(\.text) == ["Second try."])
         #expect(harness.transcription.requestedAudio.count == 2)
         #expect(harness.transcription.requestedAudio[0] == harness.transcription.requestedAudio[1])
     }
 
     @Test("Cancelling or failing the Save dialog keeps the capture")
     func saveCancelAndFailureKeepCapture() async throws {
-        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hi.", start: 0, end: 1, alignment: .providerSegment)])
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hi.", start: 0, end: 1)])
         _ = try await harness.record { harness.recorder.currentTime = 1 }
 
         harness.capture.saveDidCancel()
@@ -346,7 +392,7 @@ struct FeedbackCaptureTests {
 
     @Test("A discarded finalization ignores its late result")
     func lateResultAfterDiscardIsIgnored() async throws {
-        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Late.", start: 0, end: 1, alignment: .providerSegment)])
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Late.", start: 0, end: 1)])
         await harness.capture.beginRecording()
         harness.recorder.currentTime = 1
         harness.capture.stopRecording()
@@ -360,12 +406,12 @@ struct FeedbackCaptureTests {
 
     @Test("The export is pretty-printed JSON with the source file and schema version")
     func exportFormatting() async throws {
-        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hello.", start: 0, end: 1, alignment: .providerSegment)])
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hello.", start: 0, end: 1)])
         let export = try await harness.record { harness.recorder.currentTime = 1 }
         let data = try #require(harness.capture.exportDocument?.data)
         let text = try #require(String(data: data, encoding: .utf8))
 
-        #expect(text.contains("\n  \"schemaVersion\" : 1"))
+        #expect(text.contains("\n  \"schemaVersion\" : 3"))
         #expect(text.contains("\"path\" : \"/Users/example/Movies/Demo Recording.mov\""))
         #expect(export.schemaVersion == FeedbackExport.currentSchemaVersion)
         #expect(export.source.fileName == "Demo Recording.mov")
