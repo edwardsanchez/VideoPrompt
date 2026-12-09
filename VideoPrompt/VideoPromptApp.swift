@@ -6,6 +6,9 @@ struct VideoPromptApp: App {
 
     init() {
         AppDependencies.configureForUITestingIfNeeded()
+        if !AppDependencies.isUITesting {
+            SandboxSettingsImport.runIfNeeded()
+        }
     }
 
     var body: some Scene {

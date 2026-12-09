@@ -41,7 +41,7 @@ The point is to give an agent the same context a person sitting beside you would
 - **Your own vocabulary.** Teach it names and terms it mishears, such as a tool called
   "Jev" that it writes as "Jeff".
 - **One file per recording.** A pretty-printed, deterministic JSON file, saved next to the
-  video by default.
+  video automatically.
 
 ## Requirements
 
@@ -84,12 +84,16 @@ ditto build/DerivedData/Build/Products/Release/VideoPrompt.app /Applications/Vid
 3. **Talk and point.** Play, pause, scrub, and step frames as usual while you speak:
    - **Click the video** to place a point.
    - **Drag on the video** to outline an area with a rectangle.
-4. **Stop recording.** Press the stop button or ⇧⌘R. VideoPrompt finalizes the transcript,
-   then opens a Save dialog in the video's folder.
+
+   A small waveform next to the microphone icon moves while the microphone hears you.
+4. **Stop recording.** Press the stop button or ⇧⌘R. VideoPrompt finalizes the transcript
+   and saves it next to the video as `<video name> Feedback.json`. If that file already
+   exists, it asks whether to **Replace** it or **Keep Both**. Keep Both saves the new one
+   as `<video name> Feedback 2.json`, then `3`, and so on.
 5. **Give the JSON to your agent**, together with the video if the agent can read it.
 
-If transcription fails, or you cancel the Save dialog, the recording isn't lost. A banner
-lets you retry, save, or discard it. Each new recording is saved to its own file.
+If transcription or saving fails, or you cancel the Replace question, the recording isn't
+lost. A banner lets you retry, save, or discard it.
 
 ### Keyboard shortcuts
 
@@ -241,6 +245,8 @@ How to read it:
 - Logs never include audio, transcripts, vocabulary, or file paths.
 - Recorded audio is stored in a temporary folder and deleted after you save or discard the
   feedback.
+- VideoPrompt doesn't run in the App Sandbox, so it can save feedback next to any video
+  you open without asking for the folder. It writes only feedback files.
 - The feedback file includes the video's full path (`source.path`), so your agent can find
   the video. Remove it before sharing the file if that matters to you.
 
@@ -257,7 +263,7 @@ The code is grouped by feature under `VideoPrompt/`:
 | `Timeline` | Mapping recording time to video time |
 | `Capture` | Microphone recording and the recording lifecycle |
 | `Transcription` | Apple Speech and ElevenLabs transcription, and vocabulary correction |
-| `Export` | The JSON schema, builder, and save document |
+| `Export` | The JSON schema, builder, and file writer |
 | `Settings` | The speech engine, the ElevenLabs key, and the vocabulary list |
 
 The app is written in Swift 6 with strict concurrency. It uses SwiftUI, AVFoundation, and
@@ -275,7 +281,8 @@ xcodebuild test -project VideoPrompt.xcodeproj -scheme VideoPrompt \
   clips, so no fixture videos are checked in. The speech engine and ElevenLabs' server are
   replaced with test fakes, so no test uploads anything.
 - **UI tests** use XCTest. They launch the app with a stand-in microphone and transcriber,
-  then open a video, place points and rectangles, and save two recordings. They also
+  then open a video, place points and rectangles, save two recordings with Keep Both, and
+  replace an existing file. They also
   add and remove vocabulary rows and choose ElevenLabs in Settings, using a separate store
   and Keychain item from your real ones.
 - **Live speech test.** One test runs the real on-device recognizer on synthesized speech.

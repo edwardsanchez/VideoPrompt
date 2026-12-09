@@ -144,8 +144,9 @@ final class VideoPromptUITests: XCTestCase {
         app.typeKey(.leftArrow, modifierFlags: [])
         XCTAssertTrue(waitFor(frameReadout, labelContains: "2 of 60"))
 
-        // First recording: a click makes a point and a drag makes a rectangle, then save.
-        let firstExport = workDirectory.appending(path: "First Feedback.json")
+        // First recording: a click makes a point and a drag makes a rectangle. Stopping saves
+        // next to the video without asking.
+        let firstExport = workDirectory.appending(path: "Sample Clip Feedback.json")
         try recordAndSave(in: app, to: firstExport, marks: { surface in
             surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
             XCTAssertTrue(self.waitFor(surface, labelContains: "1 mark on this frame"), "Point: \(String(describing: surface.value))")
@@ -181,11 +182,11 @@ final class VideoPromptUITests: XCTestCase {
         XCTAssertEqual(transcript.first?["text"] as? String, "This is fixture feedback for UI tests.")
         XCTAssertEqual((first["source"] as? [String: Any])?["fileName"] as? String, "Sample Clip.mov")
 
-        // Second recording on the same video, saved separately.
+        // Second recording on the same video: the name is taken, so Keep Both numbers it.
         app.buttons["playback.nextFrame"].click()
         XCTAssertTrue(waitFor(frameReadout, labelContains: "3 of 60"))
-        let secondExport = workDirectory.appending(path: "Second Feedback.json")
-        try recordAndSave(in: app, to: secondExport, marks: { surface in
+        let secondExport = workDirectory.appending(path: "Sample Clip Feedback 2.json")
+        try recordAndSave(in: app, to: secondExport, choosing: "Keep Both", marks: { surface in
             surface.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).click()
         })
         let second = try loadExport(secondExport)
@@ -197,36 +198,17 @@ final class VideoPromptUITests: XCTestCase {
     }
 
     @MainActor
-    func testCancellingSaveKeepsFeedbackAvailable() throws {
-        let videoURL = workDirectory.appending(path: "Cancel Clip.mov")
+    func testReplacingExistingFeedback() throws {
+        let videoURL = workDirectory.appending(path: "Replace Clip.mov")
         try UITestVideo.write(to: videoURL, frameCount: 30, framesPerSecond: 30)
+        let existing = workDirectory.appending(path: "Replace Clip Feedback.json")
+        try Data("old".utf8).write(to: existing)
         let app = launchApp(hasSeenGuide: true)
         openVideo(at: videoURL, in: app)
 
-        let record = app.buttons["toolbar.record"].firstMatch
-        XCTAssertTrue(record.waitForExistence(timeout: 10))
-        record.click()
-        XCTAssertTrue(app.descendants(matching: .any)["capture.status"].firstMatch.waitForExistence(timeout: 5))
-        record.click()
-
-        let saveDialog = app.sheets.firstMatch
-        XCTAssertTrue(saveDialog.waitForExistence(timeout: 10), "Stopping should offer the Save dialog")
-        XCTAssertEqual(saveDialog.buttons["OKButton"].firstMatch.title, "Save")
-        attachScreenshot(app, name: "Save dialog")
-        saveDialog.buttons["Cancel"].click()
-
-        let saveAgain = app.buttons["capture.save"].firstMatch
-        XCTAssertTrue(saveAgain.waitForExistence(timeout: 5), "The unsaved capture stays available")
-        XCTAssertFalse(record.isEnabled, "A new recording waits until this one is saved or discarded")
-        attachScreenshot(app, name: "Unsaved capture banner")
-
-        app.menuBars.menuBarItems["Feedback"].click()
-        app.menuItems["Discard Feedback…"].click()
-        let confirm = app.buttons["Discard Feedback"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.click()
-        XCTAssertTrue(saveAgain.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(record.isEnabled)
+        try recordAndSave(in: app, to: existing, choosing: "Replace", marks: { _ in })
+        XCTAssertNoThrow(try loadExport(existing), "Replace overwrote the old file with feedback JSON")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workDirectory.appending(path: "Replace Clip Feedback 2.json").path(percentEncoded: false)))
     }
 
     // MARK: Helpers
@@ -260,8 +242,10 @@ final class VideoPromptUITests: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
     }
 
+    /// Records, stops, and waits for the file to appear next to the video. `choosing` answers
+    /// the alert shown when a feedback file with the same name exists.
     @MainActor
-    private func recordAndSave(in app: XCUIApplication, to destination: URL, marks: (XCUIElement) -> Void) throws {
+    private func recordAndSave(in app: XCUIApplication, to destination: URL, choosing answer: String? = nil, marks: (XCUIElement) -> Void) throws {
         let record = app.buttons["toolbar.record"].firstMatch
         XCTAssertTrue(record.isEnabled)
         XCTAssertFalse(app.descendants(matching: .any)["toolbar.tool"].firstMatch.exists, "The toolbar has no tool picker")
@@ -278,22 +262,26 @@ final class VideoPromptUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["Stop Recording"].waitForExistence(timeout: 2))
         app.menuItems["Stop Recording"].click()
 
-        let saveDialog = app.sheets.firstMatch
-        XCTAssertTrue(saveDialog.waitForExistence(timeout: 15), "Stopping should offer the Save dialog")
-        goToPath(destination.deletingLastPathComponent().path(percentEncoded: false), in: app)
-        let nameField = saveDialog.textFields.firstMatch
-        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
-        nameField.click()
-        nameField.typeKey("a", modifierFlags: .command)
-        nameField.typeText(destination.lastPathComponent)
-        saveDialog.buttons["OKButton"].firstMatch.click()
+        if answer == nil {
+            XCTAssertFalse(app.sheets.firstMatch.waitForExistence(timeout: 2), "Stopping doesn't show a Save panel")
+        }
+        if let answer {
+            XCTAssertFalse(app.sheets.textFields.firstMatch.exists, "The alert isn't a Save panel")
+            let button = app.buttons[answer].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15), "A file with the same name asks Replace or Keep Both")
+            XCTAssertTrue(app.buttons["Replace"].firstMatch.exists && app.buttons["Keep Both"].firstMatch.exists)
+            attachScreenshot(app, name: "Replace or Keep Both")
+            button.click()
+        }
 
-        XCTAssertTrue(saveDialog.waitForNonExistence(timeout: 10))
-        let deadline = Date.now.addingTimeInterval(10)
-        while !FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)), Date.now < deadline {
+        let deadline = Date.now.addingTimeInterval(15)
+        while (try? loadExport(destination)) == nil, Date.now < deadline {
             RunLoop.current.run(until: .now.addingTimeInterval(0.2))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)), "Saved \(destination.lastPathComponent)")
+        let banner = app.descendants(matching: .any)["capture.banner"].firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 5), "A banner confirms the save")
+        attachScreenshot(app, name: "Saved banner")
         XCTAssertTrue(record.waitForExistence(timeout: 2) && record.isEnabled, "A fresh recording can start after saving")
     }
 

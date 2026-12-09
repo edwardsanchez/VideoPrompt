@@ -10,6 +10,7 @@ import Testing
 final class ManualClockRecorder: AudioRecording {
     var permissionGranted = true
     var currentTime: Double = 0
+    var level: Double = 0
     private(set) var isRecording = false
     private(set) var recordedFiles: [URL] = []
 
@@ -74,10 +75,9 @@ final class CaptureHarness {
     let frameIndex = FrameIndex(presentationTimes: (0..<CaptureHarness.frameCount).map { CMTime(value: CMTimeValue($0), timescale: CaptureHarness.fps) })
     var playback = PlaybackSnapshot(time: 0, rate: 0)
     var clock = Date(timeIntervalSince1970: 1_800_000_000)
-    let source = VideoSource(
-        url: URL(filePath: "/Users/example/Movies/Demo Recording.mov"),
-        metadata: VideoMetadata(duration: 60, presentationSize: CGSize(width: 1920, height: 1080), nominalFrameRate: 30)
-    )
+    /// The video's folder, where feedback is saved. Each harness gets its own.
+    let directory: URL
+    let source: VideoSource
     lazy var capture = FeedbackCaptureController(
         source: source,
         recorder: recorder,
@@ -87,8 +87,29 @@ final class CaptureHarness {
         now: { [unowned self] in self.clock }
     )
 
-    init(segments: [TranscribedSegment]) {
+    /// `createDirectory: false` leaves the video's folder missing, so saving fails.
+    init(segments: [TranscribedSegment], createDirectory: Bool = true) {
         transcription = StubTranscription(.success(TranscriptionOutput(locale: "en_US", segments: segments)))
+        directory = FileManager.default.temporaryDirectory.appending(path: "VideoPromptTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        if createDirectory {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        source = VideoSource(
+            url: directory.appending(path: "Demo Recording.mov"),
+            metadata: VideoMetadata(duration: 60, presentationSize: CGSize(width: 1920, height: 1080), nominalFrameRate: 30)
+        )
+    }
+
+    isolated deinit {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Where the first save of a recording lands.
+    var defaultSaveURL: URL { directory.appending(path: "Demo Recording Feedback.json") }
+
+    /// The file the last recording was saved to.
+    func savedData() throws -> Data {
+        try Data(contentsOf: try #require(capture.lastSavedURL))
     }
 
     /// Source time of a one-based frame number.
@@ -109,7 +130,8 @@ final class CaptureHarness {
         body()
         capture.stopRecording()
         await capture.waitForFinalization()
-        let data = try #require(capture.exportDocument?.data)
+        // Saved files are read back; a capture waiting on a choice still holds its data.
+        let data = if let pending = capture.exportData { pending } else { try savedData() }
         return try FeedbackExport.decoder().decode(FeedbackExport.self, from: data)
     }
 }
@@ -139,8 +161,10 @@ struct FeedbackCaptureTests {
         #expect(segment.sourceSpans[0].end.frame == 1300)
         #expect(segment.sourceSpans[0].start.timestamp == "00:00:43.300")
         #expect(export.recording.durationSeconds == 8.2)
-        #expect(harness.capture.phase == .readyToSave)
-        #expect(harness.capture.isPresentingSaveDialog)
+        // Saved next to the video without asking.
+        #expect(harness.capture.phase == .idle)
+        #expect(harness.capture.lastSavedURL == harness.defaultSaveURL)
+        #expect(FileManager.default.fileExists(atPath: harness.defaultSaveURL.path(percentEncoded: false)))
     }
 
     @Test("A backward scrub mid-comment keeps both locations in visit order")
@@ -178,7 +202,7 @@ struct FeedbackCaptureTests {
         ))
 
         let export = try await harness.record { harness.recorder.currentTime = 3 }
-        let data = try #require(harness.capture.exportDocument?.data)
+        let data = try harness.savedData()
         let text = try #require(String(data: data, encoding: .utf8))
 
         #expect(export.recording.transcriber == "ElevenLabs scribe_v3")
@@ -271,14 +295,11 @@ struct FeedbackCaptureTests {
         #expect(harness.capture.marks.isEmpty)
     }
 
-    @Test("Consecutive recordings on one video produce separate exports")
-    func consecutiveRecordingsExportSeparately() async throws {
+    @Test("Consecutive recordings on one video ask before replacing, and Keep Both numbers the file")
+    func consecutiveRecordingsKeepBoth() async throws {
         let harness = CaptureHarness(segments: [
             TranscribedSegment(text: "Feedback.", start: 0, end: 1),
         ])
-        let directory = FileManager.default.temporaryDirectory.appending(path: "VideoPromptTests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
 
         harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 10), rate: 0)
         let first = try await harness.record {
@@ -286,15 +307,10 @@ struct FeedbackCaptureTests {
             harness.capture.addMark(.point(NormalizedPoint(x: 0.1, y: 0.1)), anchor: harness.capture.makeAnchor(sourceTime: harness.playback.time)!)
             harness.recorder.currentTime = 2
         }
-        let firstFilename = harness.capture.exportFilename
-        let firstURL = directory.appending(path: firstFilename)
-        try #require(harness.capture.exportDocument?.data).write(to: firstURL)
         let firstAudio = try #require(harness.recorder.recordedFiles.last)
-        harness.capture.saveDidComplete(.success(firstURL))
-
         #expect(harness.capture.phase == .idle)
         #expect(harness.capture.marks.isEmpty)
-        #expect(harness.capture.lastSavedURL == firstURL)
+        #expect(harness.capture.lastSavedURL == harness.defaultSaveURL)
         #expect(!FileManager.default.fileExists(atPath: firstAudio.path(percentEncoded: false)))
 
         harness.clock = harness.clock.addingTimeInterval(120)
@@ -304,14 +320,21 @@ struct FeedbackCaptureTests {
             harness.capture.addMark(.rectangle(NormalizedRect(corner: NormalizedPoint(x: 0.2, y: 0.2), corner: NormalizedPoint(x: 0.8, y: 0.8))), anchor: harness.capture.makeAnchor(sourceTime: harness.playback.time)!)
             harness.recorder.currentTime = 3
         }
-        let secondURL = directory.appending(path: harness.capture.exportFilename)
-        try #require(harness.capture.exportDocument?.data).write(to: secondURL)
-        harness.capture.saveDidComplete(.success(secondURL))
 
-        #expect(firstURL != secondURL)
-        #expect(firstFilename.hasPrefix("Demo Recording Feedback "))
-        #expect(firstFilename.hasSuffix(".json"))
-        let reloadedFirst = try FeedbackExport.decoder().decode(FeedbackExport.self, from: Data(contentsOf: firstURL))
+        // The name is taken, so nothing is written until the person chooses.
+        let conflict = try #require(harness.capture.saveConflict)
+        #expect(conflict.fileName == "Demo Recording Feedback.json")
+        #expect(conflict.keepBothName == "Demo Recording Feedback 2.json")
+        #expect(harness.capture.phase == .readyToSave)
+        #expect(!harness.capture.canStartRecording)
+
+        harness.capture.resolveSaveConflict(replace: false)
+        await harness.capture.waitForFinalization()
+
+        let secondURL = harness.directory.appending(path: "Demo Recording Feedback 2.json")
+        #expect(harness.capture.lastSavedURL == secondURL)
+        #expect(harness.capture.phase == .idle)
+        let reloadedFirst = try FeedbackExport.decoder().decode(FeedbackExport.self, from: Data(contentsOf: harness.defaultSaveURL))
         let reloadedSecond = try FeedbackExport.decoder().decode(FeedbackExport.self, from: Data(contentsOf: secondURL))
         #expect(reloadedFirst == first)
         #expect(reloadedSecond == second)
@@ -320,6 +343,47 @@ struct FeedbackCaptureTests {
         #expect(second.marks[0].source.frame == 500)
         #expect(first.recording.startedAt != second.recording.startedAt)
         #expect(harness.transcription.requestedAudio.count == 2)
+    }
+
+    @Test("Replace overwrites the existing feedback file")
+    func replaceOverwrites() async throws {
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "New.", start: 0, end: 1)])
+        try Data("old".utf8).write(to: harness.defaultSaveURL)
+
+        let export = try await harness.record { harness.recorder.currentTime = 1 }
+        #expect(harness.capture.saveConflict != nil)
+        #expect(try Data(contentsOf: harness.defaultSaveURL) == Data("old".utf8))
+
+        harness.capture.resolveSaveConflict(replace: true)
+        await harness.capture.waitForFinalization()
+
+        #expect(harness.capture.lastSavedURL == harness.defaultSaveURL)
+        let saved = try FeedbackExport.decoder().decode(FeedbackExport.self, from: Data(contentsOf: harness.defaultSaveURL))
+        #expect(saved == export)
+        let files = try FileManager.default.contentsOfDirectory(atPath: harness.directory.path(percentEncoded: false))
+        #expect(files == ["Demo Recording Feedback.json"])
+    }
+
+    @Test("Dismissing the question keeps the feedback, and Save asks again")
+    func dismissedConflictCanBeSavedLater() async throws {
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "New.", start: 0, end: 1)])
+        try Data("old".utf8).write(to: harness.defaultSaveURL)
+        try Data("older".utf8).write(to: harness.directory.appending(path: "Demo Recording Feedback 2.json"))
+
+        _ = try await harness.record { harness.recorder.currentTime = 1 }
+        harness.capture.dismissSaveConflict()
+        #expect(harness.capture.phase == .readyToSave)
+        #expect(harness.capture.canSave)
+        #expect(harness.capture.hasUnsavedCapture)
+
+        harness.capture.save()
+        await harness.capture.waitForFinalization()
+        #expect(harness.capture.saveConflict?.keepBothName == "Demo Recording Feedback 3.json")
+
+        harness.capture.resolveSaveConflict(replace: false)
+        await harness.capture.waitForFinalization()
+        #expect(harness.capture.lastSavedURL?.lastPathComponent == "Demo Recording Feedback 3.json")
+        #expect(try Data(contentsOf: harness.defaultSaveURL) == Data("old".utf8))
     }
 
     @Test("A transcription failure keeps the capture to retry or discard")
@@ -344,38 +408,44 @@ struct FeedbackCaptureTests {
         harness.capture.retryTranscription()
         await harness.capture.waitForFinalization()
 
-        #expect(harness.capture.phase == .readyToSave)
-        let export = try FeedbackExport.decoder().decode(FeedbackExport.self, from: try #require(harness.capture.exportDocument?.data))
+        #expect(harness.capture.phase == .idle)
+        let export = try FeedbackExport.decoder().decode(FeedbackExport.self, from: try harness.savedData())
         #expect(export.recording.locale == "en-GB")
         #expect(export.transcript.map(\.text) == ["Second try."])
         #expect(harness.transcription.requestedAudio.count == 2)
         #expect(harness.transcription.requestedAudio[0] == harness.transcription.requestedAudio[1])
     }
 
-    @Test("Cancelling or failing the Save dialog keeps the capture")
-    func saveCancelAndFailureKeepCapture() async throws {
-        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hi.", start: 0, end: 1)])
+    @Test("A failed save keeps the capture to try again or discard")
+    func saveFailureKeepsCapture() async throws {
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hi.", start: 0, end: 1)], createDirectory: false)
         _ = try await harness.record { harness.recorder.currentTime = 1 }
 
-        harness.capture.saveDidCancel()
-        #expect(harness.capture.phase == .readyToSave)
-        #expect(harness.capture.canSave)
-        #expect(harness.capture.hasUnsavedCapture)
-        #expect(!harness.capture.canStartRecording)
-
-        harness.capture.presentSaveDialog()
-        #expect(harness.capture.isPresentingSaveDialog)
-        harness.capture.saveDidComplete(.failure(CocoaError(.fileWriteNoPermission)))
         guard case .saveFailed = harness.capture.phase else {
             Issue.record("Expected saveFailed, got \(harness.capture.phase)")
             return
         }
         #expect(harness.capture.canSave)
+        #expect(harness.capture.hasUnsavedCapture)
+        #expect(!harness.capture.canStartRecording)
+
+        try FileManager.default.createDirectory(at: harness.directory, withIntermediateDirectories: true)
+        harness.capture.save()
+        await harness.capture.waitForFinalization()
+        #expect(harness.capture.phase == .idle)
+        #expect(harness.capture.lastSavedURL == harness.defaultSaveURL)
+    }
+
+    @Test("Discarding after a failed save deletes the audio")
+    func discardAfterSaveFailure() async throws {
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hi.", start: 0, end: 1)], createDirectory: false)
+        _ = try await harness.record { harness.recorder.currentTime = 1 }
 
         let audio = try #require(harness.capture.pendingCapture?.audio.url)
         harness.capture.discard()
         #expect(harness.capture.phase == .idle)
-        #expect(harness.capture.exportDocument == nil)
+        #expect(harness.capture.exportData == nil)
+        #expect(harness.capture.lastSavedURL == nil)
         #expect(harness.capture.canStartRecording)
         #expect(!FileManager.default.fileExists(atPath: audio.path(percentEncoded: false)))
     }
@@ -400,19 +470,20 @@ struct FeedbackCaptureTests {
         harness.capture.discard()
         await harness.capture.waitForFinalization()
         #expect(harness.capture.phase == .idle)
-        #expect(harness.capture.exportDocument == nil)
-        #expect(!harness.capture.isPresentingSaveDialog)
+        #expect(harness.capture.exportData == nil)
+        #expect(harness.capture.lastSavedURL == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.defaultSaveURL.path(percentEncoded: false)))
     }
 
     @Test("The export is pretty-printed JSON with the source file and schema version")
     func exportFormatting() async throws {
         let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hello.", start: 0, end: 1)])
         let export = try await harness.record { harness.recorder.currentTime = 1 }
-        let data = try #require(harness.capture.exportDocument?.data)
+        let data = try harness.savedData()
         let text = try #require(String(data: data, encoding: .utf8))
 
         #expect(text.contains("\n  \"schemaVersion\" : 3"))
-        #expect(text.contains("\"path\" : \"/Users/example/Movies/Demo Recording.mov\""))
+        #expect(text.contains("\"path\" : \"\(harness.source.url.path(percentEncoded: false))\""))
         #expect(export.schemaVersion == FeedbackExport.currentSchemaVersion)
         #expect(export.source.fileName == "Demo Recording.mov")
         #expect(export.source.frameCount == CaptureHarness.frameCount)

@@ -121,14 +121,9 @@ nonisolated enum FeedbackExportBuilder {
         return "VideoPrompt \(version)"
     }
 
-    /// A filename like `Demo Feedback 2026-12-07 at 14.32.05.json`.
-    static func defaultFilename(for source: VideoSource, startedAt: Date) -> String {
-        let base = source.url.deletingPathExtension().lastPathComponent
-        let stamp = startedAt.formatted(
-            .verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) at \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)",
-                      timeZone: .current, calendar: Calendar(identifier: .gregorian))
-        )
-        return "\(base) Feedback \(stamp).json"
+    /// A filename like `Demo Feedback.json` for `Demo.mov`. Saving adds a number if asked to keep both.
+    static func defaultFilename(for source: VideoSource) -> String {
+        "\(source.url.deletingPathExtension().lastPathComponent) Feedback.json"
     }
 
     private static func exportPoint(_ point: NormalizedPoint) -> FeedbackExport.Point {

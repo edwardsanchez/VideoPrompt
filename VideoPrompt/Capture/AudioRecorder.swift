@@ -32,6 +32,8 @@ protocol AudioRecording: AnyObject {
     func start() throws(AudioRecordingError)
     /// Seconds of audio recorded so far.
     var currentTime: Double { get }
+    /// How loud the microphone is right now, from 0 (silent) to 1.
+    var level: Double { get }
     func stop() throws(AudioRecordingError) -> RecordedAudio
     /// Stops without keeping the audio.
     func cancel()
@@ -64,6 +66,7 @@ final class MicrophoneRecorder: AudioRecording {
         let url = CaptureStorage.newAudioURL()
         do {
             let recorder = try AVAudioRecorder(url: url, settings: Self.settings)
+            recorder.isMeteringEnabled = true
             guard recorder.prepareToRecord(), recorder.record() else {
                 throw AudioRecordingError.couldNotStart
             }
@@ -77,6 +80,18 @@ final class MicrophoneRecorder: AudioRecording {
     }
 
     var currentTime: Double { recorder?.currentTime ?? 0 }
+
+    var level: Double {
+        guard let recorder else { return 0 }
+        recorder.updateMeters()
+        return Self.level(decibels: Double(recorder.averagePower(forChannel: 0)))
+    }
+
+    /// Maps average power to 0...1: −50 dB and below is silence, −5 dB and above is full.
+    nonisolated static func level(decibels: Double) -> Double {
+        guard decibels.isFinite else { return 0 }
+        return min(1, max(0, (decibels + 50) / 45))
+    }
 
     func stop() throws(AudioRecordingError) -> RecordedAudio {
         guard let recorder, let fileURL else { throw .notRecording }

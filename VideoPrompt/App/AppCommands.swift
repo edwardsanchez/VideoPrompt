@@ -52,8 +52,8 @@ struct FeedbackCommands: Commands {
 
             Divider()
 
-            Button("Save Feedback…") {
-                window?.capture.presentSaveDialog()
+            Button("Save Feedback") {
+                window?.capture.save()
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(window?.capture.canSave != true)

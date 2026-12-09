@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Creates the window model once the document has been validated, and tears it down on close.
 struct VideoDocumentView: View {
@@ -32,7 +31,6 @@ struct VideoWindowView: View {
     @Bindable var model: VideoWindowModel
 
     var body: some View {
-        @Bindable var capture = model.capture
         VStack(spacing: 0) {
             CaptureBanner(model: model)
             VideoStage(model: model)
@@ -50,21 +48,7 @@ struct VideoWindowView: View {
             }
         }
         .focusedSceneValue(\.videoWindow, model)
-        .fileExporter(
-            isPresented: $capture.isPresentingSaveDialog,
-            document: model.capture.exportDocument,
-            contentType: .json,
-            defaultFilename: model.capture.exportFilename,
-            onCompletion: { result in
-                model.capture.saveDidComplete(result)
-            },
-            onCancellation: {
-                model.capture.saveDidCancel()
-            }
-        )
-        .fileExporterFilenameLabel("Save Feedback As:")
-        .fileDialogDefaultDirectory(model.source.url.deletingLastPathComponent())
-        .fileDialogConfirmationLabel("Save")
+        .modifier(SaveConflictAlert(capture: model.capture))
         .confirmationDialog(
             "Discard this feedback?",
             isPresented: $model.isConfirmingDiscard
@@ -86,6 +70,32 @@ struct VideoWindowView: View {
             Button("OK") {}
         } message: { alert in
             Text(alert.message)
+        }
+    }
+}
+
+/// Asks what to do when a feedback file with the same name is already next to the video.
+private struct SaveConflictAlert: ViewModifier {
+    let capture: FeedbackCaptureController
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "“\(capture.saveConflict?.fileName ?? "")” already exists.",
+            isPresented: Binding(
+                get: { capture.saveConflict != nil },
+                set: { if !$0 { capture.dismissSaveConflict() } }
+            ),
+            presenting: capture.saveConflict
+        ) { _ in
+            Button("Replace", role: .destructive) {
+                capture.resolveSaveConflict(replace: true)
+            }
+            Button("Keep Both") {
+                capture.resolveSaveConflict(replace: false)
+            }
+            .keyboardShortcut(.defaultAction)
+        } message: { conflict in
+            Text("There’s already feedback with this name in the video’s folder. Replace it, or keep both and save this one as “\(conflict.keepBothName)”.")
         }
     }
 }

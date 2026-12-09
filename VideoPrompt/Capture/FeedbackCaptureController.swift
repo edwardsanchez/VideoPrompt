@@ -3,7 +3,7 @@ import Observation
 import os
 
 /// Runs one feedback recording at a time for a video window: microphone, marks, the
-/// recording-to-source timeline, transcription, and the save handoff.
+/// recording-to-source timeline, transcription, and saving the file next to the video.
 @Observable
 final class FeedbackCaptureController {
     enum Phase: Equatable {
@@ -12,12 +12,21 @@ final class FeedbackCaptureController {
         case recording
         /// Stopped; transcribing and building the export.
         case finalizing
-        /// The export is ready and waiting to be saved.
+        /// The export is built but not saved yet: it's being written, a file with its name
+        /// exists, or saving was put off.
         case readyToSave
         /// Transcription failed. The capture is kept so it can be retried or discarded.
         case transcriptionFailed(String)
         /// Writing the file failed. The export is kept so saving can be retried.
         case saveFailed(String)
+    }
+
+    /// A feedback file with the same name is already next to the video.
+    struct SaveConflict: Identifiable, Equatable {
+        let id = UUID()
+        var fileName: String
+        /// The name Keep Both would use, like `Demo Feedback 2.json`.
+        var keepBothName: String
     }
 
     struct Alert: Identifiable, Equatable {
@@ -31,10 +40,13 @@ final class FeedbackCaptureController {
     private(set) var marks: [Mark] = []
     private(set) var recordingStartedAt: Date?
     private(set) var pendingCapture: CompletedCapture?
-    private(set) var exportDocument: FeedbackExportDocument?
+    /// The encoded JSON, kept until it's saved or discarded.
+    private(set) var exportData: Data?
     private(set) var exportFilename = "Feedback.json"
     private(set) var lastSavedURL: URL?
-    var isPresentingSaveDialog = false
+    private(set) var isSaving = false
+    /// Set while asking whether to replace an existing file or keep both.
+    var saveConflict: SaveConflict?
     var alert: Alert?
 
     let source: VideoSource
@@ -46,6 +58,7 @@ final class FeedbackCaptureController {
     @ObservationIgnored private var timeline: SourceTimeline?
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var finalizeTask: Task<Void, Never>?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     private static let logger = Logger(subsystem: "app.amorfati.VideoPrompt", category: "Capture")
 
@@ -82,7 +95,12 @@ final class FeedbackCaptureController {
 
     var canStopRecording: Bool { phase == .recording }
 
-    var canSave: Bool { exportDocument != nil && (phase == .readyToSave || isSaveFailure) }
+    var canSave: Bool {
+        exportData != nil && !isSaving && saveConflict == nil && (phase == .readyToSave || isSaveFailure)
+    }
+
+    /// Feedback files go in the video's folder.
+    var saveDirectory: URL { source.url.deletingLastPathComponent() }
 
     var canRetryTranscription: Bool {
         if case .transcriptionFailed = phase { true } else { false }
@@ -93,7 +111,10 @@ final class FeedbackCaptureController {
     /// Seconds recorded so far in the current recording.
     var recordingElapsed: Double { isRecording ? recorder.currentTime : 0 }
 
-    private var isSaveFailure: Bool {
+    /// The microphone's loudness from 0 to 1 while recording.
+    var microphoneLevel: Double { isRecording ? recorder.level : 0 }
+
+    var isSaveFailure: Bool {
         if case .saveFailed = phase { true } else { false }
     }
 
@@ -177,7 +198,7 @@ final class FeedbackCaptureController {
         self.timeline = nil
         let capture = CompletedCapture(startedAt: recordingStartedAt, audio: audio, timeline: timeline, marks: marks)
         pendingCapture = capture
-        exportFilename = FeedbackExportBuilder.defaultFilename(for: source, startedAt: recordingStartedAt)
+        exportFilename = FeedbackExportBuilder.defaultFilename(for: source)
         Self.logger.info("Recording stopped after \(audio.duration, format: .fixed(precision: 1), privacy: .public) s")
         finalize(capture)
     }
@@ -195,9 +216,10 @@ final class FeedbackCaptureController {
         finalizeTask = Task { await runFinalization(for: capture) }
     }
 
-    /// Transcribes and builds the export. Exposed for tests that need to await it.
+    /// Waits for transcription, the export, and the save that follows. Exposed for tests.
     func waitForFinalization() async {
         await finalizeTask?.value
+        await saveTask?.value
     }
 
     private func runFinalization(for capture: CompletedCapture) async {
@@ -214,9 +236,9 @@ final class FeedbackCaptureController {
                 frameIndex: index,
                 exportedAt: now()
             )
-            exportDocument = FeedbackExportDocument(data: try export.encoded())
+            exportData = try export.encoded()
             phase = .readyToSave
-            isPresentingSaveDialog = true
+            await write(mode: .createNew, for: capture)
         } catch is CancellationError {
             return
         } catch {
@@ -228,27 +250,52 @@ final class FeedbackCaptureController {
 
     // MARK: Saving
 
-    func presentSaveDialog() {
-        guard canSave else { return }
-        isPresentingSaveDialog = true
+    /// Saves next to the video, asking first if a file with the same name is there.
+    func save() {
+        guard canSave, let pendingCapture else { return }
+        startSave(mode: .createNew, for: pendingCapture)
     }
 
-    func saveDidComplete(_ result: Result<URL, any Error>) {
-        isPresentingSaveDialog = false
-        switch result {
-        case .success(let url):
-            lastSavedURL = url
+    /// Answers the Replace / Keep Both question.
+    func resolveSaveConflict(replace: Bool) {
+        guard saveConflict != nil, let pendingCapture else { return }
+        saveConflict = nil
+        startSave(mode: replace ? .replace : .keepBoth, for: pendingCapture)
+    }
+
+    /// Closes the question without saving. The banner keeps the feedback available.
+    func dismissSaveConflict() {
+        saveConflict = nil
+    }
+
+    private func startSave(mode: FeedbackFileWriter.Mode, for capture: CompletedCapture) {
+        saveTask?.cancel()
+        saveTask = Task { await write(mode: mode, for: capture) }
+    }
+
+    private func write(mode: FeedbackFileWriter.Mode, for capture: CompletedCapture) async {
+        guard let exportData, pendingCapture?.id == capture.id else { return }
+        if isSaveFailure { phase = .readyToSave }
+        isSaving = true
+        defer { if pendingCapture?.id == capture.id { isSaving = false } }
+        let directory = saveDirectory
+        let fileName = exportFilename
+        do {
+            let url = try await FeedbackFileWriter.write(exportData, named: fileName, in: directory, mode: mode)
+            guard pendingCapture?.id == capture.id else { return }
+            Self.logger.info("Feedback saved")
             clearCapture()
-        case .failure(let error):
+            lastSavedURL = url
+        } catch CocoaError.fileWriteFileExists where mode == .createNew {
+            guard pendingCapture?.id == capture.id else { return }
+            saveConflict = SaveConflict(
+                fileName: fileName,
+                keepBothName: FeedbackFileWriter.keepBothName(for: fileName, in: directory)
+            )
+        } catch {
+            guard pendingCapture?.id == capture.id else { return }
             Self.logger.error("Saving failed: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
             phase = .saveFailed(Self.describe(error))
-        }
-    }
-
-    func saveDidCancel() {
-        isPresentingSaveDialog = false
-        if phase != .readyToSave, exportDocument != nil {
-            phase = .readyToSave
         }
     }
 
@@ -262,6 +309,7 @@ final class FeedbackCaptureController {
     func invalidate() {
         startTask?.cancel()
         finalizeTask?.cancel()
+        saveTask?.cancel()
         if isRecording || phase == .requestingPermission {
             recorder.cancel()
         }
@@ -276,8 +324,9 @@ final class FeedbackCaptureController {
         finalizeTask = nil
         if let pendingCapture { CaptureStorage.remove(pendingCapture.audio) }
         pendingCapture = nil
-        exportDocument = nil
-        isPresentingSaveDialog = false
+        exportData = nil
+        isSaving = false
+        saveConflict = nil
         marks = []
         recordingStartedAt = nil
         phase = .idle

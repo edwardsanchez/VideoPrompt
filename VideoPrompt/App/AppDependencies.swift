@@ -92,6 +92,13 @@ final class FixtureAudioRecorder: AudioRecording {
         return Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
     }
 
+    /// A steady, speech-like wobble so screenshots show the waveform moving.
+    var level: Double {
+        guard startedAt != nil else { return 0 }
+        let time = currentTime
+        return 0.45 + 0.3 * sin(time * 9) * sin(time * 2.3)
+    }
+
     func stop() throws(AudioRecordingError) -> RecordedAudio {
         guard startedAt != nil else { throw .notRecording }
         let duration = max(currentTime, 0.1)
