@@ -5,13 +5,14 @@
 <h1 align="center">VideoPrompt</h1>
 
 <p align="center">
-  Talk through a video, point at what you mean, and hand a coding agent one JSON file.
+  Talk through a video or image, point at what you mean, and hand a coding agent one JSON file.
 </p>
 
 ---
 
 VideoPrompt is a macOS app for giving feedback on screen recordings, animations, and UI
-captures. Open a video, start recording, and scrub through it while you speak and point.
+captures, and still images. Open a video or PNG/JPEG, start recording, and speak and point.
+Scrub through videos as needed.
 Click to mark a spot, or drag to outline an area. When you stop, VideoPrompt
 transcribes what you said and saves a single JSON file. The file ties every sentence and
 every mark to the exact frames you were looking at.
@@ -23,6 +24,8 @@ The point is to give an agent the same context a person sitting beside you would
 
 - **Any video AVFoundation can play.** MOV, MP4, and more. Open them with File › Open… or
   drop them on the Dock icon. Source videos are read-only.
+- **Still images.** PNG, JPG, and JPEG open in the same window without playback controls.
+  Record and annotate the image exactly as you would a paused video.
 - **Frame-accurate playback.** Play, pause, scrub, and step frame by frame. Frame numbers
   and counts come from the media's own timestamps, so variable-frame-rate clips stay
   accurate.
@@ -41,7 +44,7 @@ The point is to give an agent the same context a person sitting beside you would
 - **Your own vocabulary.** Teach it names and terms it mishears, such as a tool called
   "Jev" that it writes as "Jeff".
 - **One file per recording.** A pretty-printed, deterministic JSON file, saved next to the
-  video automatically.
+  source file automatically.
 
 ## Requirements
 
@@ -78,19 +81,19 @@ ditto build/DerivedData/Build/Products/Release/VideoPrompt.app /Applications/Vid
 
 ## How to use it
 
-1. **Open a video.** Use File › Open… (⌘O), or drop a video on the Dock icon.
+1. **Open a video or image.** Use File › Open… (⌘O), or drop a supported file on the Dock icon.
 2. **Start recording.** Click the red record button in the toolbar, or press ⇧⌘R. The
    first time, macOS asks for microphone access.
 3. **Talk and point.** Play, pause, scrub, and step frames as usual while you speak:
-   - **Click the video** to place a point.
-   - **Drag on the video** to outline an area with a rectangle.
+   - **Click the source image** to place a point.
+   - **Drag on the source image** to outline an area with a rectangle.
 
    A small waveform next to the microphone icon moves while the microphone hears you.
 4. **Stop recording.** Press the stop button or ⇧⌘R. VideoPrompt finalizes the transcript
-   and saves it next to the video as `<video name> Feedback.json`. If that file already
+   and saves it next to the source as `<source name> Feedback.json`. If that file already
    exists, it asks whether to **Replace** it or **Keep Both**. Keep Both saves the new one
-   as `<video name> Feedback 2.json`, then `3`, and so on.
-5. **Give the JSON to your agent**, together with the video if the agent can read it.
+   as `<source name> Feedback 2.json`, then `3`, and so on.
+5. **Give the JSON to your agent**, together with the video or image if the agent can read it.
 
 If transcription or saving fails, or you cancel the Replace question, the recording isn't
 lost. A banner lets you retry, save, or discard it.
@@ -99,7 +102,7 @@ lost. A banner lets you retry, save, or discard it.
 
 | Action | Shortcut |
 | --- | --- |
-| Open a video | ⌘O |
+| Open a video or image | ⌘O |
 | Play / pause | Space |
 | Previous / next frame | ← / → |
 | Go to beginning | ⌘← |
@@ -178,6 +181,7 @@ produces the same bytes. Here is a shortened example:
   },
   "schemaVersion" : 3,
   "source" : {
+    "mediaType" : "video",
     "duration" : "00:01:12.000",
     "durationSeconds" : 72,
     "fileName" : "email-sign-up.mov",
@@ -218,6 +222,10 @@ produces the same bytes. Here is a shortened example:
 
 How to read it:
 
+- **Still images.** `source.mediaType` is `image`, duration is zero, and every mark, transcript
+  span and navigation span refers to frame 1 at time zero. The recording clock still tracks
+  speech and marks independently. The source file remains unchanged.
+
 - **Two clocks.** `audio*Seconds` fields count time into the feedback recording. `source`
   positions are times in the video. Every source position includes seconds, an
   `HH:MM:SS.mmm` timestamp, and a one-based `frame` number.
@@ -257,7 +265,7 @@ The code is grouped by feature under `VideoPrompt/`:
 | Folder | What's there |
 | --- | --- |
 | `App` | App entry point, window model, menus, gesture guide |
-| `Document` | Opening and validating videos |
+| `Document` | Opening and validating videos and images |
 | `Playback` | `AVPlayer` control, frame index, transport controls |
 | `Annotation` | Mark types, the drawing overlay, coordinate mapping |
 | `Timeline` | Mapping recording time to video time |

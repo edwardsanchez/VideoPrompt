@@ -159,17 +159,17 @@ struct CaptureBanner: View {
     private var content: Content? {
         switch capture.phase {
         case .finalizing:
-            Content(symbol: "waveform", tint: .secondary, title: "Finalizing transcript…", detail: "You can keep reviewing the video while this finishes.")
+            Content(symbol: "waveform", tint: .secondary, title: "Finalizing transcript…", detail: "You can keep reviewing the \(model.source.displayKind) while this finishes.")
         case .readyToSave:
             capture.isSaving || capture.saveConflict != nil ? nil
-                : Content(symbol: "doc.badge.ellipsis", tint: .orange, title: "This feedback hasn’t been saved.", detail: "Save it next to the video as a JSON file for a coding agent, or discard it to record again.")
+                : Content(symbol: "doc.badge.ellipsis", tint: .orange, title: "This feedback hasn’t been saved.", detail: "Save it next to the \(model.source.displayKind) as a JSON file for a coding agent, or discard it to record again.")
         case .transcriptionFailed(let message):
             Content(symbol: "exclamationmark.triangle.fill", tint: .yellow, title: "Transcription failed.", detail: message)
         case .saveFailed(let message):
             Content(symbol: "exclamationmark.triangle.fill", tint: .yellow, title: "The feedback file couldn’t be saved.", detail: message)
         case .idle:
             capture.lastSavedURL.map {
-                Content(symbol: "checkmark.circle.fill", tint: .green, title: "Saved “\($0.lastPathComponent)” next to the video.", detail: nil)
+                Content(symbol: "checkmark.circle.fill", tint: .green, title: "Saved “\($0.lastPathComponent)” next to the \(model.source.displayKind).", detail: nil)
             }
         case .recording, .requestingPermission:
             nil

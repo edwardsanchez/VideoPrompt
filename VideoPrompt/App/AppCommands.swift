@@ -6,33 +6,33 @@ struct PlaybackCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Playback") {
-            Button(window?.playback.isPlaying == true ? "Pause" : "Play") {
-                window?.playback.togglePlayPause()
+            Button(window?.playback?.isPlaying == true ? "Pause" : "Play") {
+                window?.playback?.togglePlayPause()
             }
             .keyboardShortcut(.space, modifiers: [])
-            .disabled(window == nil)
+            .disabled(window?.playback == nil)
 
             Divider()
 
             Button("Previous Frame") {
-                window?.playback.stepFrame(by: -1)
+                window?.playback?.stepFrame(by: -1)
             }
             .keyboardShortcut(.leftArrow, modifiers: [])
-            .disabled(window == nil)
+            .disabled(window?.playback == nil)
 
             Button("Next Frame") {
-                window?.playback.stepFrame(by: 1)
+                window?.playback?.stepFrame(by: 1)
             }
             .keyboardShortcut(.rightArrow, modifiers: [])
-            .disabled(window == nil)
+            .disabled(window?.playback == nil)
 
             Divider()
 
             Button("Go to Beginning") {
-                window?.playback.goToBeginning()
+                window?.playback?.goToBeginning()
             }
             .keyboardShortcut(.leftArrow, modifiers: .command)
-            .disabled(window == nil)
+            .disabled(window?.playback == nil)
         }
     }
 }

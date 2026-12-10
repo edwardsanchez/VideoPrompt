@@ -11,7 +11,7 @@ struct VideoDocumentView: View {
             if let model {
                 VideoWindowView(model: model)
             } else {
-                ProgressView("Opening video…")
+                ProgressView("Opening…")
                     .frame(minWidth: 520, minHeight: 360)
             }
         }
@@ -34,8 +34,10 @@ struct VideoWindowView: View {
         VStack(spacing: 0) {
             CaptureBanner(model: model)
             VideoStage(model: model)
-            Divider()
-            PlaybackControlsView(playback: model.playback)
+            if let playback = model.playback {
+                Divider()
+                PlaybackControlsView(playback: playback)
+            }
         }
         .frame(minWidth: 520, minHeight: 360)
         .toolbar {
@@ -57,7 +59,7 @@ struct VideoWindowView: View {
                 model.capture.discard()
             }
         } message: {
-            Text("The recording, transcript, and marks will be deleted. The video isn’t affected.")
+            Text("The recording, transcript, and marks will be deleted. The original file isn’t affected.")
         }
         .alert(
             model.capture.alert?.title ?? "",
@@ -95,7 +97,7 @@ private struct SaveConflictAlert: ViewModifier {
             }
             .keyboardShortcut(.defaultAction)
         } message: { conflict in
-            Text("There’s already feedback with this name in the video’s folder. Replace it, or keep both and save this one as “\(conflict.keepBothName)”.")
+            Text("There’s already feedback with this name in the source file’s folder. Replace it, or keep both and save this one as “\(conflict.keepBothName)”.")
         }
     }
 }
@@ -106,7 +108,15 @@ private struct VideoStage: View {
 
     var body: some View {
         ZStack {
-            PlayerSurface(player: model.playback.player)
+            if let image = model.source.metadata.stillImage {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
+            } else if let playback = model.playback {
+                PlayerSurface(player: playback.player)
+            }
             AnnotationOverlay(model: model)
         }
         .background(.black)

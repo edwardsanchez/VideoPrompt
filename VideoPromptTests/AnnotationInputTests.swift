@@ -49,9 +49,9 @@ struct VideoWindowModelTests {
         let recorder = ManualClockRecorder()
         let model = makeModel(recorder: recorder)
         defer { model.close() }
-        _ = await model.playback.waitForFrameIndex()
+        _ = await model.playback!.waitForFrameIndex()
 
-        model.playback.seek(to: 2.0)
+        model.playback!.seek(to: 2.0)
         await model.capture.beginRecording()
         recorder.currentTime = 1.25
         let anchor = try #require(model.beginMark())
@@ -59,13 +59,13 @@ struct VideoWindowModelTests {
         #expect(anchor.recordingTime == 1.25)
 
         // The person keeps scrubbing before mouse-up; the mark stays on the original frame.
-        model.playback.seek(to: 5.0)
+        model.playback!.seek(to: 5.0)
         model.commitMark(.point(NormalizedPoint(x: 0.5, y: 0.5)), anchor: anchor)
         #expect(model.visibleMarks.isEmpty)
 
-        model.playback.seek(to: 2.0 + 0.01)
+        model.playback!.seek(to: 2.0 + 0.01)
         #expect(model.visibleMarks.count == 1)
-        #expect(model.playback.currentFrameNumber == 61)
+        #expect(model.playback!.currentFrameNumber == 61)
     }
 
     @Test("Annotation is only available while recording")
@@ -85,11 +85,11 @@ struct VideoWindowModelTests {
         let recorder = ManualClockRecorder()
         let model = makeModel(recorder: recorder)
         defer { model.close() }
-        _ = await model.playback.waitForFrameIndex()
-        model.playback.seek(to: 4)
+        _ = await model.playback!.waitForFrameIndex()
+        model.playback!.seek(to: 4)
         await model.capture.beginRecording()
         recorder.currentTime = 2
-        model.playback.stepFrame(by: -30)
+        model.playback!.stepFrame(by: -30)
         recorder.currentTime = 3
         model.capture.stopRecording()
 

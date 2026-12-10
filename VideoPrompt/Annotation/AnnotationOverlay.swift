@@ -35,7 +35,7 @@ struct AnnotationOverlay: View {
         }
         .onChange(of: model.currentFrameKey) {
             let onFrame = model.visibleMarks.map(\.id)
-            if !model.playback.isPlaying || model.playback.isScrubbing {
+            if model.playback?.isPlaying != true || model.playback?.isScrubbing == true {
                 // The person moved the timeline: clear the old frame's marks now.
                 withAnimation(.smooth(duration: 0.25)) {
                     presence.leaveFrame(keeping: onFrame)
@@ -48,7 +48,7 @@ struct AnnotationOverlay: View {
         }
         .accessibilityElement()
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel("Video")
+        .accessibilityLabel(model.source.isStillImage ? "Image" : "Video")
         .accessibilityValue(markCountDescription)
         .accessibilityHint(model.canAnnotate ? "Click to place a point, or drag to draw a rectangle." : "")
         .accessibilityIdentifier("video.surface")

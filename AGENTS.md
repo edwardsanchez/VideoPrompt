@@ -30,11 +30,13 @@
 ## Verification
 
 - Add and run focused tests for the requested acceptance criteria and concrete regression risks. Use Swift Testing for unit and integration tests and XCTest for UI automation. Check observable behavior with deterministic media, temporary exports, and injected transcription fixtures.
-- On the Mac, build and run the `VideoPrompt` scheme. A command-line test entry point is:
+- **Test selectively.** Do not run the full test suite for every change. Use `-only-testing` to run the smallest set of tests that proves the changed behavior and its relevant regression risks. On retries, rerun only the failing or affected tests. Run the full suite only when explicitly requested or when a broad change requires it; explain why.
+- On the Mac, build and run the `VideoPrompt` scheme. For example, when changing source opening:
 
   ```sh
   xcodebuild test -project VideoPrompt.xcodeproj -scheme VideoPrompt \
-    -destination 'platform=macOS,arch=arm64'
+    -destination 'platform=macOS,arch=arm64' \
+    -only-testing:VideoPromptTests/VideoOpeningTests
   ```
 
 - Verify native interactions with the running app or UI tests. Check visual details in the running app. Use stable accessibility identifiers to locate controls and assert user-visible state or the exported data.

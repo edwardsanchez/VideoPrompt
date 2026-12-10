@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 import Observation
 import SwiftUI
@@ -7,7 +8,7 @@ import SwiftUI
 @Observable
 final class VideoWindowModel {
     let source: VideoSource
-    let playback: PlaybackController
+    let playback: PlaybackController?
     let capture: FeedbackCaptureController
 
     /// Shows the discard confirmation for this window.
@@ -20,16 +21,16 @@ final class VideoWindowModel {
         frameIndexBuilder: @escaping @Sendable (URL) async throws -> FrameIndex = FrameIndexer.buildIndex(for:)
     ) {
         self.source = source
-        let playback = PlaybackController(source: source, frameIndexBuilder: frameIndexBuilder)
+        let playback = source.isStillImage ? nil : PlaybackController(source: source, frameIndexBuilder: frameIndexBuilder)
         self.playback = playback
         capture = FeedbackCaptureController(
             source: source,
             recorder: recorder,
             transcriptionFactory: transcriptionFactory,
-            frameIndex: { [weak playback] in await playback?.waitForFrameIndex() },
+            frameIndex: { [weak playback] in if source.isStillImage { FrameIndex(presentationTimes: [.zero]) } else { await playback?.waitForFrameIndex() } },
             playbackSnapshot: { [weak playback] in playback?.snapshot() ?? PlaybackSnapshot(time: 0, rate: 0) }
         )
-        playback.onPositionChange = { [weak self] snapshot in
+        playback?.onPositionChange = { [weak self] snapshot in
             self?.capture.playbackDidChange(snapshot)
         }
     }
@@ -40,6 +41,7 @@ final class VideoWindowModel {
     var visibleMarks: [Mark] {
         let marks = capture.marks
         guard !marks.isEmpty else { return [] }
+        guard let playback else { return marks }
         if let index = playback.frameIndex {
             let frame = index.frameIndex(at: playback.currentTime)
             return marks.filter { index.frameIndex(at: $0.anchor.sourceTime) == frame }
@@ -50,6 +52,7 @@ final class VideoWindowModel {
 
     /// Identifies the frame on screen, so views can react when it changes.
     var currentFrameKey: Int {
+        guard let playback else { return 0 }
         if let index = playback.frameIndex {
             return index.frameIndex(at: playback.currentTime)
         }
@@ -60,7 +63,7 @@ final class VideoWindowModel {
 
     /// Captures the anchor when a click or drag begins on the video.
     func beginMark() -> MarkAnchor? {
-        capture.makeAnchor(sourceTime: playback.position)
+        capture.makeAnchor(sourceTime: playback?.position ?? 0)
     }
 
     @discardableResult
@@ -82,7 +85,7 @@ final class VideoWindowModel {
 
     func close() {
         capture.invalidate()
-        playback.invalidate()
+        playback?.invalidate()
     }
 }
 

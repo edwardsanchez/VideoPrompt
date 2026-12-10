@@ -15,7 +15,7 @@ struct GestureGuideView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Point at what you mean")
                     .font(.title2.bold())
-                Text("Open a video, click the red record button, and talk through what you see. While recording:")
+                Text("Open a video or image, click the red record button, and talk through what you see. While recording:")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -33,7 +33,7 @@ struct GestureGuideView: View {
                 )
             }
 
-            Text("Each mark sticks to the frame on screen when you start the gesture. Play, pause, scrub, and step frames any time. When you stop, VideoPrompt transcribes what you said and saves one JSON file for your coding agent.")
+            Text("Each mark sticks to the frame on screen when you start the gesture. For videos, play, pause, scrub, and step frames any time. When you stop, VideoPrompt transcribes what you said and saves one JSON file for your coding agent.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

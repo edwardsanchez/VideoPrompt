@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// A read-only video opened from disk. The app never writes to the source file.
 @Observable
 final class VideoDocument: ReadableDocument {
-    static let readableContentTypes: [UTType] = [.movie]
+    static let readableContentTypes: [UTType] = [.movie, .png, .jpeg]
 
     let configuration: URLDocumentConfiguration
     private(set) var metadata: VideoMetadata?

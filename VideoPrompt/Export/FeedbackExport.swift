@@ -19,6 +19,8 @@ nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
     var navigation: [SourceSpan]
 
     struct Source: Codable, Equatable, Sendable {
+        /// Image or video. Missing in feedback files created before still-image support.
+        var mediaType: String? = nil
         var fileName: String
         var path: String
         var durationSeconds: Double

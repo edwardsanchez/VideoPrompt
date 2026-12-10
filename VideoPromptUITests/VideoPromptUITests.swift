@@ -1,5 +1,7 @@
 import AVFoundation
 import CoreVideo
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 
 final class VideoPromptUITests: XCTestCase {
@@ -209,6 +211,61 @@ final class VideoPromptUITests: XCTestCase {
         try recordAndSave(in: app, to: existing, choosing: "Replace", marks: { _ in })
         XCTAssertNoThrow(try loadExport(existing), "Replace overwrote the old file with feedback JSON")
         XCTAssertFalse(FileManager.default.fileExists(atPath: workDirectory.appending(path: "Replace Clip Feedback 2.json").path(percentEncoded: false)))
+    }
+
+    @MainActor
+    func testStillImageFeedbackWithoutPlayback() throws {
+        let app = launchApp(hasSeenGuide: true)
+        for ext in ["png", "jpg"] {
+            let url = workDirectory.appending(path: "Design-\(ext).\(ext)")
+            let context = try XCTUnwrap(CGContext(data: nil, width: 320, height: 180, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
+            let image = try XCTUnwrap(context.makeImage())
+            let type: UTType = ext == "png" ? .png : .jpeg
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+            openVideo(at: url, in: app)
+            XCTAssertFalse(app.buttons["playback.nextFrame"].exists)
+            XCTAssertFalse(app.descendants(matching: .any)["playback.frame"].exists)
+            app.menuBars.menuBarItems["Playback"].click()
+            XCTAssertFalse(app.menuItems["Play"].isEnabled)
+            XCTAssertFalse(app.menuItems["Next Frame"].isEnabled)
+            app.typeKey(.escape, modifierFlags: [])
+            attachScreenshot(app, name: "Opened \(ext) image without playback")
+
+            let exportURL = workDirectory.appending(path: "Design-\(ext) Feedback.json")
+            try recordAndSave(in: app, to: exportURL, marks: { surface in
+                // Center and a short mid-image drag are within the aspect-fit image.
+                surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+                XCTAssertTrue(self.waitFor(surface, labelContains: "1 mark on this frame"))
+                surface.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4))
+                    .click(forDuration: 0.2, thenDragTo: surface.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6)))
+                XCTAssertTrue(self.waitFor(surface, labelContains: "2 marks on this frame"))
+            })
+            let export = try loadExport(exportURL)
+            let source = try XCTUnwrap(export["source"] as? [String: Any])
+            XCTAssertEqual(source["mediaType"] as? String, "image")
+            XCTAssertEqual(source["frameCount"] as? Int, 1)
+            let marks = try XCTUnwrap(export["marks"] as? [[String: Any]])
+            XCTAssertEqual(marks.compactMap { $0["kind"] as? String }, ["point", "rectangle"])
+            for mark in marks {
+                let position = try XCTUnwrap(mark["source"] as? [String: Any])
+                XCTAssertEqual(position["frame"] as? Int, 1)
+                XCTAssertEqual(position["seconds"] as? Double, 0)
+            }
+            let point = try XCTUnwrap(marks[0]["point"] as? [String: Double])
+            XCTAssertEqual(try XCTUnwrap(point["x"]), 0.5, accuracy: 0.03)
+            XCTAssertEqual(try XCTUnwrap(point["y"]), 0.5, accuracy: 0.03)
+            if ext == "png" {
+                try recordAndSave(in: app, to: workDirectory.appending(path: "Design-png Feedback 2.json"),
+                                  choosing: "Keep Both", marks: { _ in })
+                XCTAssertNoThrow(try loadExport(exportURL))
+            }
+            app.typeKey("w", modifierFlags: .command)
+        }
     }
 
     // MARK: Helpers

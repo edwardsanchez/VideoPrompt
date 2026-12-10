@@ -1,5 +1,7 @@
 import AVFoundation
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import Testing
 @testable import VideoPrompt
 
@@ -60,5 +62,77 @@ struct VideoOpeningTests {
         let error = VideoOpenError.noVideoTrack(fileName: "clip.m4a")
         #expect(error.errorDescription?.contains("clip.m4a") == true)
         #expect(error.recoverySuggestion != nil)
+    }
+}
+
+@MainActor
+struct StillImageTests {
+    private func makeImage(at url: URL, type: UTType, orientation: Int = 1) throws {
+        let context = try #require(CGContext(data: nil, width: 120, height: 80, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
+        let image = try #require(context.makeImage())
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+    }
+
+    @Test(arguments: ["png", "jpg", "jpeg"])
+    func opensAndRecordsStillImages(ext: String) async throws {
+        let media = try TestMedia()
+        let url = media.directory.appending(path: "Design.\(ext)")
+        let orientation = ext == "png" ? 1 : 6
+        try makeImage(at: url, type: ext == "png" ? .png : .jpeg, orientation: orientation)
+        let original = try Data(contentsOf: url)
+        let metadata = try await VideoMetadata.load(from: url)
+        #expect(metadata.presentationSize == (orientation == 1 ? CGSize(width: 120, height: 80) : CGSize(width: 80, height: 120)))
+        let source = VideoSource(url: url, metadata: metadata)
+        #expect(source.isStillImage)
+        #expect(metadata.duration == 0)
+        let recorder = ManualClockRecorder()
+        let model = VideoWindowModel(source: source, recorder: recorder,
+            transcriptionFactory: StubTranscription(.success(TranscriptionOutput(locale: "en_US", segments: [
+                TranscribedSegment(text: "Move this here.", start: 0, end: 4)
+            ]))),
+            frameIndexBuilder: { _ in Issue.record("Still images should not be indexed"); throw FrameIndexError.noFrames })
+        defer { model.close() }
+        #expect(model.playback == nil)
+        #expect(model.beginMark() == nil)
+        await model.capture.beginRecording()
+        recorder.currentTime = 1
+        let point = try #require(model.beginMark())
+        model.commitMark(.point(NormalizedPoint(x: 0.2, y: 0.3)), anchor: point)
+        recorder.currentTime = 2
+        let rect = try #require(model.beginMark())
+        model.commitMark(.rectangle(NormalizedRect(x: 0.4, y: 0.5, width: 0.2, height: 0.3)), anchor: rect)
+        #expect(model.visibleMarks.count == 2)
+        recorder.currentTime = 4
+        model.capture.stopRecording()
+        await model.capture.waitForFinalization()
+        let saved = try #require(model.capture.lastSavedURL)
+        #expect(saved.lastPathComponent == "Design Feedback.json")
+        let exported = try FeedbackExport.decoder().decode(FeedbackExport.self, from: Data(contentsOf: saved))
+        #expect(exported.source.mediaType == "image")
+        #expect(exported.source.frameCount == 1)
+        #expect(exported.source.durationSeconds == 0)
+        #expect(exported.marks.map(\.audioTimeSeconds) == [1, 2])
+        #expect(exported.marks.map(\.source.frame) == [1, 1])
+        #expect(exported.marks.allSatisfy { $0.source.seconds == 0 })
+        #expect(exported.transcript.first?.sourceSpans.first?.start.frame == 1)
+        #expect(exported.transcript.first?.sourceSpans.first?.audioEndSeconds == 4)
+        #expect(exported.navigation.count == 1)
+        #expect(exported.navigation.first?.end.seconds == 0)
+        #expect(try Data(contentsOf: url) == original)
+    }
+
+    @Test(arguments: ["png", "jpg"])
+    func damagedImageIsRejected(ext: String) async throws {
+        let media = try TestMedia()
+        let url = media.directory.appending(path: "broken.\(ext)")
+        try Data("not an image".utf8).write(to: url)
+        await #expect(throws: VideoOpenError.unreadable(fileName: url.lastPathComponent)) {
+            try await VideoMetadata.load(from: url)
+        }
     }
 }
