@@ -35,7 +35,6 @@ final class PlaybackController {
     @ObservationIgnored private var endObserverTask: Task<Void, Never>?
     @ObservationIgnored private var seekTarget: CMTime?
     @ObservationIgnored private var queuedSeek: CMTime?
-    @ObservationIgnored private var wasPlayingBeforeScrub = false
 
     private static let logger = Logger(subsystem: "app.amorfati.VideoPrompt", category: "Playback")
 
@@ -187,7 +186,6 @@ final class PlaybackController {
 
     func beginScrubbing() {
         guard !isScrubbing else { return }
-        wasPlayingBeforeScrub = isPlaying
         if isPlaying { pause() }
         isScrubbing = true
     }
@@ -201,7 +199,6 @@ final class PlaybackController {
         guard isScrubbing else { return }
         isScrubbing = false
         notify()
-        if wasPlayingBeforeScrub { play() }
     }
 
     // MARK: Private

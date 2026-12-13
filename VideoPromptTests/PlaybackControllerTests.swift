@@ -127,6 +127,34 @@ struct PlaybackControllerTests {
 
     // MARK: Seeking
 
+    @Test(arguments: [true, false])
+    func releasingScrubberStaysPaused(startPlaying: Bool) async throws {
+        let media = try TestMedia()
+        let controller = try await makeController(url: try await media.constantFrameRateClip())
+        defer { controller.invalidate() }
+        _ = try #require(await controller.waitForFrameIndex())
+        let recorder = SnapshotRecorder()
+        controller.onPositionChange = { recorder.append($0) }
+        if startPlaying {
+            controller.play()
+            try #require(await waitUntil { controller.player.currentTime().seconds > 0.1 })
+        }
+
+        controller.beginScrubbing()
+        controller.scrub(to: 1.5)
+        controller.scrub(to: 1.0)
+        controller.endScrubbing()
+
+        #expect(!controller.isScrubbing)
+        #expect(!controller.isPlaying)
+        #expect(controller.player.rate == 0)
+        #expect(recorder.snapshots.last == PlaybackSnapshot(time: 1, rate: 0))
+        #expect(await settle(controller, at: 1))
+        #expect(controller.currentFrameNumber == 31)
+        controller.togglePlayPause()
+        #expect(await waitUntil { controller.player.currentTime().seconds > 1.1 })
+    }
+
     @Test func seekUpdatesCurrentFrame() async throws {
         let media = try TestMedia()
         let controller = try await makeController(url: try await media.constantFrameRateClip())

@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreVideo
 import ImageIO
@@ -122,6 +123,32 @@ final class VideoPromptUITests: XCTestCase {
         provider.click()
         app.menuItems["Apple Speech (on this Mac)"].click()
         XCTAssertFalse(app.secureTextFields["settings.apiKey"].waitForExistence(timeout: 1))
+    }
+
+    @MainActor
+    func testDraggingTimelineWhilePlayingLeavesVideoPaused() async throws {
+        let url = workDirectory.appending(path: "Scrub.mov")
+        try UITestVideo.write(to: url, frameCount: 600, framesPerSecond: 30)
+        let app = launchApp(hasSeenGuide: true)
+        if app.windows["open-panel"].firstMatch.waitForExistence(timeout: 3) {
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        let applicationURL = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "app.amorfati.VideoPrompt").first?.bundleURL)
+        _ = try await NSWorkspace.shared.open([url], withApplicationAt: applicationURL, configuration: .init())
+        let frames = app.descendants(matching: .any)["playback.frame"].firstMatch
+        XCTAssertTrue(waitFor(frames, labelContains: "1 of 600", timeout: 10))
+        let transport = app.buttons["playback.playPause"]
+        transport.click()
+        XCTAssertTrue(waitFor(transport, labelContains: "Pause"))
+        let slider = app.sliders["playback.scrubber"]
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+            .click(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
+        XCTAssertTrue(waitFor(transport, labelContains: "Play"))
+        let released = try XCTUnwrap(frames.value as? String)
+        let frame = try XCTUnwrap(Int(released.split(separator: " ").first ?? ""))
+        XCTAssertTrue((300...420).contains(frame), released)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(frames.value as? String, released)
     }
 
     @MainActor
