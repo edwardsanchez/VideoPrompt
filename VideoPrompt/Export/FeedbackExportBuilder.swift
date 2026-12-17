@@ -41,45 +41,14 @@ nonisolated enum FeedbackExportBuilder {
             .sorted { ($0.start, $0.end) < ($1.start, $1.end) }
             .enumerated()
             .map { offset, segment in
-                FeedbackExport.TranscriptSegment(
-                    index: offset,
-                    text: segment.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                    audioStartSeconds: round(segment.start, places: 3),
-                    audioEndSeconds: round(segment.end, places: 3),
-                    sourceSpans: capture.timeline.spans(from: segment.start, to: segment.end).map(span),
-                    words: segment.words.map { word in
-                        FeedbackExport.Word(
-                            text: word.text,
-                            audioStartSeconds: round(word.start, places: 3),
-                            audioEndSeconds: round(word.end, places: 3),
-                            confidence: word.confidence.map { round($0, places: 3) }
-                        )
-                    }
-                )
+                exportSegment(segment, index: offset, spans: capture.timeline.spans(from: segment.start, to: segment.end).map(span))
             }
 
         let marks = capture.marks
             .sorted { $0.anchor.recordingTime < $1.anchor.recordingTime }
             .enumerated()
             .map { offset, mark in
-                var exported = FeedbackExport.Mark(
-                    index: offset,
-                    kind: mark.shape.kind,
-                    audioTimeSeconds: round(mark.anchor.recordingTime, places: 3),
-                    source: position(mark.anchor.sourceTime)
-                )
-                switch mark.shape {
-                case .point(let point):
-                    exported.point = exportPoint(point)
-                case .rectangle(let rect):
-                    exported.rectangle = FeedbackExport.Rectangle(
-                        x: round(rect.x, places: 4),
-                        y: round(rect.y, places: 4),
-                        width: round(rect.width, places: 4),
-                        height: round(rect.height, places: 4)
-                    )
-                }
-                return exported
+                exportMark(mark, index: offset, position: position(mark.anchor.sourceTime))
             }
 
         return FeedbackExport(
@@ -115,6 +84,47 @@ nonisolated enum FeedbackExportBuilder {
             marks: marks,
             navigation: capture.timeline.spans(from: 0, to: capture.audio.duration).map(span)
         )
+    }
+
+    static func exportSegment(
+        _ segment: TranscribedSegment, index offset: Int, spans: [FeedbackExport.SourceSpan]
+    ) -> FeedbackExport.TranscriptSegment {
+        FeedbackExport.TranscriptSegment(
+            index: offset,
+            text: segment.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            audioStartSeconds: round(segment.start, places: 3),
+            audioEndSeconds: round(segment.end, places: 3),
+            sourceSpans: spans,
+            words: segment.words.map { word in
+                FeedbackExport.Word(
+                    text: word.text,
+                    audioStartSeconds: round(word.start, places: 3),
+                    audioEndSeconds: round(word.end, places: 3),
+                    confidence: word.confidence.map { round($0, places: 3) }
+                )
+            }
+        )
+    }
+
+    static func exportMark(_ mark: Mark, index offset: Int, position: FeedbackExport.SourcePosition) -> FeedbackExport.Mark {
+        var exported = FeedbackExport.Mark(
+            index: offset,
+            kind: mark.shape.kind,
+            audioTimeSeconds: round(mark.anchor.recordingTime, places: 3),
+            source: position
+        )
+        switch mark.shape {
+        case .point(let point):
+            exported.point = exportPoint(point)
+        case .rectangle(let rect):
+            exported.rectangle = FeedbackExport.Rectangle(
+                x: round(rect.x, places: 4),
+                y: round(rect.y, places: 4),
+                width: round(rect.width, places: 4),
+                height: round(rect.height, places: 4)
+            )
+        }
+        return exported
     }
 
     static var defaultGenerator: String {

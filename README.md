@@ -26,6 +26,8 @@ The point is to give an agent the same context a person sitting beside you would
   drop them on the Dock icon. Source videos are read-only.
 - **Still images.** PNG, JPG, and JPEG open in the same window without playback controls.
   Record and annotate the image exactly as you would a paused video.
+- **Image batches.** Review many PNG and JPEG files in one window. Keep talking while
+  you move between images, approve with A, and resume an autosaved review later.
 - **Frame-accurate playback.** Play, pause, scrub, and step frame by frame. Frame numbers
   and counts come from the media's own timestamps, so variable-frame-rate clips stay
   accurate.
@@ -43,7 +45,7 @@ The point is to give an agent the same context a person sitting beside you would
   can tell which word you were saying when you clicked, and which words may be misheard.
 - **Your own vocabulary.** Teach it names and terms it mishears, such as a tool called
   "Jev" that it writes as "Jeff".
-- **One file per recording.** A pretty-printed, deterministic JSON file, saved next to the
+- **One file per standalone recording.** A pretty-printed, deterministic JSON file, saved next to the
   source file automatically.
 
 ## Requirements
@@ -98,6 +100,36 @@ ditto build/DerivedData/Build/Products/Release/VideoPrompt.app /Applications/Vid
 If transcription or saving fails, or you cancel the Replace question, the recording isn't
 lost. A banner lets you retry, save, or discard it.
 
+### Review an image batch
+
+Choose **File › Open Image Batch…** and select the images. Ordinary Open and Finder
+still open each file separately.
+
+- Choose a thumbnail or press ↑ or ↓ to change images. Press **A** or click the toolbar
+  checkmark to approve the selected image and advance. Approved images have a green
+  checkmark. Use the same control to revoke approval without advancing.
+- Press **⇧⌘R** to record, pause, or resume. Click and drag as usual while recording.
+  You can keep talking as you change images. Each pause sends just the audio since
+  you started or last resumed to the selected transcription engine. You can resume
+  immediately while earlier takes process in order. If you never pause, the entire
+  recording is one take. You can also approve images without starting the microphone.
+- Close the window at any time. **File › Open Recent** restores the batch, selection,
+  approvals, marks, and transcripts. Any unfinished transcription resumes with the
+  engine chosen in Settings. The microphone stays off until you resume.
+- Click **Finish Review** (⇧⌘E) to end the current recording and export once transcription
+  finishes. A new **Image Batch Feedback** folder appears next to the first image.
+  Repeated exports get numbered folders. The review stays available for more edits.
+
+**Review.json** contains recording metadata and an ordered `images` array. Each entry
+also has its own numbered JSON file for handing off just that image. These files
+use the still-image format below, plus `feedbackFile` and `approved`. Only an explicit
+approval sets `approved` to true. Keep the originals at their recorded paths.
+
+Audio times run across all takes, excluding pauses. Each image's `navigation` lists
+the times it was selected. Words go to the image selected at each word's midpoint.
+If the engine returns a sentence without word timings and it spans images, the sentence
+goes to the image at its midpoint with a note to verify the assignment.
+
 ### Keyboard shortcuts
 
 | Action | Shortcut |
@@ -110,8 +142,8 @@ lost. A banner lets you retry, save, or discard it.
 | Save feedback | ⇧⌘E |
 | Gesture guide | ⌘? |
 
-The Playback and Feedback menus list the same commands. They act on the front video
-window.
+The Playback and Feedback menus follow the front window. In a batch, Feedback lists
+the review shortcuts instead.
 
 ## Transcription and vocabulary
 
@@ -148,7 +180,7 @@ Speech the replacements do the work.
 
 ## The feedback file
 
-Every recording produces one JSON file. Keys are sorted, so the same capture always
+Every standalone recording produces one JSON file. Keys are sorted, so the same capture always
 produces the same bytes. Here is a shortened example:
 
 ```json
@@ -251,10 +283,13 @@ How to read it:
   The video is never uploaded.
 - The ElevenLabs API key is stored in your Keychain.
 - Logs never include audio, transcripts, vocabulary, or file paths.
-- Recorded audio is stored in a temporary folder and deleted after you save or discard the
-  feedback.
+- For a single image or video, audio is stored in a temporary folder and deleted after
+  you save or discard the feedback.
+- Image batches autosave locally in `~/Library/Application Support/VideoPrompt/Image Batches/`.
+  Each review directory holds its list of source paths, progress, and transcripts.
+  Each audio take stays there until its transcript is saved. Exported feedback is separate.
 - VideoPrompt doesn't run in the App Sandbox, so it can save feedback next to any video
-  you open without asking for the folder. It writes only feedback files.
+  you open without asking for the folder. Source files stay read-only.
 - The feedback file includes the video's full path (`source.path`), so your agent can find
   the video. Remove it before sharing the file if that matters to you.
 
@@ -266,6 +301,7 @@ The code is grouped by feature under `VideoPrompt/`:
 | --- | --- |
 | `App` | App entry point, window model, menus, gesture guide |
 | `Document` | Opening and validating videos and images |
+| `ImageBatch` | Batch documents, progress, recording, and per-image export |
 | `Playback` | `AVPlayer` control, frame index, transport controls |
 | `Annotation` | Mark types, the drawing overlay, coordinate mapping |
 | `Timeline` | Mapping recording time to video time |

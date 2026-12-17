@@ -41,9 +41,14 @@ protocol AudioRecording: AnyObject {
 
 /// Microphone capture with `AVAudioRecorder`: 16 kHz mono 16-bit WAV.
 final class MicrophoneRecorder: AudioRecording {
+    private let destination: URL?
     private var recorder: AVAudioRecorder?
     private var fileURL: URL?
     private static let logger = Logger(subsystem: "app.amorfati.VideoPrompt", category: "Recording")
+
+    init(destination: URL? = nil) {
+        self.destination = destination
+    }
 
     static let settings: [String: Any] = [
         AVFormatIDKey: kAudioFormatLinearPCM,
@@ -63,7 +68,7 @@ final class MicrophoneRecorder: AudioRecording {
     }
 
     func start() throws(AudioRecordingError) {
-        let url = CaptureStorage.newAudioURL()
+        let url = destination ?? CaptureStorage.newAudioURL()
         do {
             let recorder = try AVAudioRecorder(url: url, settings: Self.settings)
             recorder.isMeteringEnabled = true

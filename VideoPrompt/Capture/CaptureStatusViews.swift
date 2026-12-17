@@ -34,7 +34,7 @@ struct CaptureStatusView: View {
                 Image(systemName: "mic.fill")
                     .foregroundStyle(.red)
                     .symbolEffect(.pulse, options: .repeating)
-                MicrophoneWaveform(capture: capture)
+                MicrophoneWaveform { capture.microphoneLevel }
                 TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                     Text("Recording \(Timecode.elapsedString(for: capture.recordingElapsed))")
                         .monospacedDigit()
@@ -63,7 +63,7 @@ struct CaptureStatusView: View {
 
 /// Rounded bars that scroll left as the microphone picks up sound, so it's clear it's listening.
 struct MicrophoneWaveform: View {
-    let capture: FeedbackCaptureController
+    let level: () -> Double
 
     private static let barCount = 16
     private static let height: CGFloat = 16
@@ -82,7 +82,7 @@ struct MicrophoneWaveform: View {
         .task {
             while !Task.isCancelled {
                 levels.removeFirst()
-                levels.append(capture.microphoneLevel)
+                levels.append(level())
                 try? await Task.sleep(for: .milliseconds(80))
             }
         }

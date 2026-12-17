@@ -40,33 +40,38 @@ struct PlaybackCommands: Commands {
 /// Feedback menu: recording and saving for the focused video window.
 struct FeedbackCommands: Commands {
     @FocusedValue(\.videoWindow) private var window
+    @FocusedValue(\.imageBatch) private var batch
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandMenu("Feedback") {
-            Button(window?.capture.isRecording == true ? "Stop Recording" : "Start Recording") {
-                window?.capture.toggleRecording()
-            }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(!(window?.capture.canStartRecording == true || window?.capture.canStopRecording == true))
+            if let batch {
+                BatchFeedbackCommands(model: batch)
+            } else {
+                Button(window?.capture.isRecording == true ? "Stop Recording" : "Start Recording") {
+                    window?.capture.toggleRecording()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!(window?.capture.canStartRecording == true || window?.capture.canStopRecording == true))
 
-            Divider()
+                Divider()
 
-            Button("Save Feedback") {
-                window?.capture.save()
-            }
-            .keyboardShortcut("e", modifiers: [.command, .shift])
-            .disabled(window?.capture.canSave != true)
+                Button("Save Feedback") {
+                    window?.capture.save()
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(window?.capture.canSave != true)
 
-            Button("Retry Transcription") {
-                window?.capture.retryTranscription()
-            }
-            .disabled(window?.capture.canRetryTranscription != true)
+                Button("Retry Transcription") {
+                    window?.capture.retryTranscription()
+                }
+                .disabled(window?.capture.canRetryTranscription != true)
 
-            Button("Discard Feedback…") {
-                window?.requestDiscard()
+                Button("Discard Feedback…") {
+                    window?.requestDiscard()
+                }
+                .disabled(window?.capture.canDiscard != true)
             }
-            .disabled(window?.capture.canDiscard != true)
 
             Divider()
 

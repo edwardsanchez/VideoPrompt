@@ -295,6 +295,132 @@ final class VideoPromptUITests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testImageBatchReview() throws {
+        let names = ["Acorn.png", "Boat-" + String(repeating: "revision-", count: 15) + "regular.jpg", "Cloud.png"]
+        for (i, name) in names.enumerated() {
+            let url = workDirectory.appending(path: name)
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 512, height: 512, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
+            ctx.setFillColor(CGColor(gray: 0.1, alpha: 1))
+            let circle = CGRect(x: 120, y: 120, width: 272, height: 272)
+            if i == 0 { ctx.fillEllipse(in: circle) }
+            if i == 1 { ctx.fill(circle) }
+            if i == 2 {
+                ctx.fillEllipse(in: circle.insetBy(dx: 0, dy: 65))
+                ctx.fillEllipse(in: circle.insetBy(dx: 65, dy: 0))
+            }
+            let type: UTType = i == 1 ? .jpeg : .png
+            let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(dest, try XCTUnwrap(ctx.makeImage()), nil)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-VideoPromptUITesting"]
+        app.launchEnvironment["VIDEOPROMPT_UITEST_GESTURE_GUIDE"] = "hide"
+        app.launchEnvironment["VIDEOPROMPT_UITEST_BATCH_ROOT"] = workDirectory.appending(path: "Sessions").path(percentEncoded: false)
+        app.launch()
+        let panel = app.windows["open-panel"].firstMatch
+        if panel.waitForExistence(timeout: 3) { app.typeKey(.escape, modifierFlags: []) }
+        app.menuBars.menuBarItems["File"].click()
+        app.menuItems["Open Image Batch…"].click()
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        goToPath(workDirectory.appending(path: "Acorn.png").path(percentEncoded: false), in: app)
+        app.typeKey("a", modifierFlags: .command)
+        panel.buttons["Open"].firstMatch.click()
+        let record = app.buttons["batch.record"].firstMatch
+        let approve = app.buttons["batch.approve"].firstMatch
+        let count = app.descendants(matching: .any)["batch.count"].firstMatch
+        let surface = app.descendants(matching: .any)["video.surface"].firstMatch
+        XCTAssertTrue(record.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(waitFor(count, labelContains: "0 of 3 approved"), app.debugDescription)
+        XCTAssertFalse(app.buttons["toolbar.record"].exists)
+        XCTAssertFalse(app.buttons["playback.nextFrame"].exists)
+        XCTAssertTrue(surface.waitForExistence(timeout: 3))
+        attachScreenshot(app, name: "Batch initial")
+        app.typeKey("a", modifierFlags: [])
+        XCTAssertTrue(waitFor(count, labelContains: "1 of 3 approved"), app.debugDescription)
+        XCTAssertTrue(waitFor(approve, labelContains: "Approve Image"))
+        app.typeKey(.upArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor(approve, labelContains: "Revoke Approval"), app.debugDescription)
+        attachScreenshot(app, name: "Batch approved")
+        approve.click()
+        XCTAssertTrue(waitFor(count, labelContains: "0 of 3 approved"))
+        approve.click()
+        XCTAssertTrue(waitFor(count, labelContains: "1 of 3 approved"))
+        record.click()
+        XCTAssertTrue(waitFor(record, labelContains: "Pause Recording"), app.debugDescription)
+        let finish = app.buttons["batch.finish"].firstMatch
+        XCTAssertTrue(approve.isHittable && record.isHittable && finish.isHittable)
+        let titleWidth = ("Finish Review" as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        ]).width
+        XCTAssertGreaterThanOrEqual(finish.frame.width - titleWidth, 28, "Keep space around the toolbar title")
+        // The center of pause.circle.fill is the solid area between the two bars.
+        let pauseIcon = try XCTUnwrap(NSBitmapImageRep(data: record.screenshot().pngRepresentation))
+        let center = try XCTUnwrap(pauseIcon.colorAt(x: pauseIcon.pixelsWide / 2, y: pauseIcon.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(min(center.redComponent, center.greenComponent, center.blueComponent), 0.9)
+        XCTAssertTrue(waitFor(app.staticTexts["batch.filename"].firstMatch, labelContains: names[1]))
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(waitFor(surface, labelContains: "1 mark"))
+        app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor(surface, labelContains: "0 marks"))
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))
+            .click(forDuration: 0.2, thenDragTo: surface.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)))
+        XCTAssertTrue(waitFor(surface, labelContains: "1 mark"))
+        attachScreenshot(app, name: "Batch recording")
+        app.typeKey("r", modifierFlags: [.command, .shift])
+        XCTAssertTrue(waitFor(record, labelContains: "Resume Recording"))
+        let output = workDirectory.appending(path: "Image Batch Feedback/Review.json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path(percentEncoded: false)))
+        app.staticTexts["batch.row.1"].firstMatch.click()
+        record.click()
+        XCTAssertTrue(waitFor(record, labelContains: "Pause Recording"))
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).click()
+        XCTAssertTrue(waitFor(surface, labelContains: "2 marks"))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(record.waitForNonExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        if panel.waitForExistence(timeout: 3) { app.typeKey(.escape, modifierFlags: []) }
+        app.menuBars.menuBarItems["File"].click()
+        app.menuItems["Open Recent"].hover()
+        let recent = app.menuItems["Open Recent"].menuItems.matching(NSPredicate(format: "title CONTAINS 'Acorn' AND title CONTAINS '3 Images'")).firstMatch
+        XCTAssertTrue(recent.waitForExistence(timeout: 4), app.debugDescription)
+        recent.click()
+        XCTAssertTrue(waitFor(record, labelContains: "Resume Recording"))
+        XCTAssertTrue(waitFor(surface, labelContains: "2 marks"))
+        XCTAssertTrue(waitFor(count, labelContains: "1 of 3 approved"))
+        attachScreenshot(app, name: "Batch restored")
+        app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor(surface, labelContains: "1 mark"))
+        app.typeKey("a", modifierFlags: [])
+        XCTAssertTrue(waitFor(approve, labelContains: "Revoke Approval"))
+        app.typeKey("r", modifierFlags: [.command, .shift])
+        XCTAssertTrue(waitFor(record, labelContains: "Pause Recording"))
+        finish.click()
+        XCTAssertTrue(app.descendants(matching: .any)["batch.exported"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        attachScreenshot(app, name: "Batch exported")
+        let review = try loadExport(output)
+        let items = try XCTUnwrap(review["images"] as? [[String: Any]])
+        XCTAssertEqual(items.compactMap { $0["approved"] as? Bool }, [true, false, true])
+        XCTAssertEqual((review["recordings"] as? [Any])?.count, 3)
+        for (i, item) in items.enumerated() {
+            let path = try XCTUnwrap(item["feedbackFile"] as? String)
+            let individual = try loadExport(output.deletingLastPathComponent().appending(path: path))
+            let source = try XCTUnwrap(individual["source"] as? [String: Any])
+            XCTAssertEqual(source["fileName"] as? String, names[i])
+            let marks = try XCTUnwrap(individual["marks"] as? [[String: Any]])
+            XCTAssertEqual(marks.compactMap { $0["kind"] as? String }, [[], ["point", "point"], ["rectangle"]][i])
+            XCTAssertEqual(individual["approved"] as? Bool, i != 1)
+            let transcript = try XCTUnwrap(individual["transcript"] as? [[String: Any]])
+            XCTAssertEqual(transcript.isEmpty, i == 0)
+        }
+        app.typeKey("w", modifierFlags: .command)
+    }
+
     // MARK: Helpers
 
     @MainActor

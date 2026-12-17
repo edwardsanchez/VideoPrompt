@@ -8,7 +8,7 @@ nonisolated struct RecordedAudio: Sendable, Equatable {
 }
 
 /// One spoken word, timed by the speech engine.
-nonisolated struct TranscribedWord: Sendable, Equatable {
+nonisolated struct TranscribedWord: Codable, Sendable, Equatable {
     /// The word with any attached punctuation, without surrounding whitespace.
     var text: String
     /// Seconds since the feedback recording started.
@@ -26,7 +26,7 @@ nonisolated struct TranscribedWord: Sendable, Equatable {
 }
 
 /// Text spoken between two points in the feedback recording, timed by the speech engine.
-nonisolated struct TranscribedSegment: Sendable, Equatable {
+nonisolated struct TranscribedSegment: Codable, Sendable, Equatable {
     var text: String
     /// Seconds since the feedback recording started.
     var start: Double
@@ -42,7 +42,7 @@ nonisolated struct TranscribedSegment: Sendable, Equatable {
     }
 }
 
-nonisolated struct TranscriptionOutput: Sendable, Equatable {
+nonisolated struct TranscriptionOutput: Codable, Sendable, Equatable {
     /// The engine that produced the transcript, such as `Apple Speech`, when known.
     var transcriber: String?
     /// The locale or language identifier used for recognition, when known.

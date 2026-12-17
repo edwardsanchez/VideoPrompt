@@ -29,7 +29,7 @@ nonisolated struct NormalizedRect: Sendable, Equatable, Hashable, Codable {
     }
 }
 
-nonisolated enum MarkShape: Sendable, Equatable {
+nonisolated enum MarkShape: Codable, Sendable, Equatable {
     case point(NormalizedPoint)
     case rectangle(NormalizedRect)
 
@@ -43,14 +43,14 @@ nonisolated enum MarkShape: Sendable, Equatable {
 }
 
 /// Where and when a mark was anchored: captured when the click or drag began.
-nonisolated struct MarkAnchor: Sendable, Equatable {
+nonisolated struct MarkAnchor: Codable, Sendable, Equatable {
     /// Seconds since the feedback recording started.
     var recordingTime: Double
     /// Source video position on screen when the gesture began.
     var sourceTime: Double
 }
 
-nonisolated struct Mark: Sendable, Equatable, Identifiable {
+nonisolated struct Mark: Codable, Sendable, Equatable, Identifiable {
     var id = UUID()
     var shape: MarkShape
     var anchor: MarkAnchor

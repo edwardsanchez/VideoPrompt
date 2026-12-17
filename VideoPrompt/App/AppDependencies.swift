@@ -60,11 +60,20 @@ enum AppDependencies {
     private static let uiTestingSettingsSuite = "app.amorfati.VideoPrompt.uitesting"
     #endif
 
-    static func makeRecorder() -> any AudioRecording {
+    static var batchDirectory: URL {
         #if DEBUG
-        if isUITesting { return FixtureAudioRecorder() }
+        if isUITesting, let path = ProcessInfo.processInfo.environment["VIDEOPROMPT_UITEST_BATCH_ROOT"] {
+            return URL(filePath: path, directoryHint: .isDirectory)
+        }
         #endif
-        return MicrophoneRecorder()
+        return URL.applicationSupportDirectory.appending(path: "VideoPrompt/Image Batches", directoryHint: .isDirectory)
+    }
+
+    static func makeRecorder(destination: URL? = nil) -> any AudioRecording {
+        #if DEBUG
+        if isUITesting { return FixtureAudioRecorder(destination: destination) }
+        #endif
+        return MicrophoneRecorder(destination: destination)
     }
 
     static func makeTranscriptionFactory() -> any TranscriptionServiceFactory {
@@ -78,7 +87,12 @@ enum AppDependencies {
 #if DEBUG
 /// Records silence on a wall clock instead of the microphone, so UI tests never need mic access.
 final class FixtureAudioRecorder: AudioRecording {
+    private let destination: URL?
     private var startedAt: ContinuousClock.Instant?
+
+    init(destination: URL? = nil) {
+        self.destination = destination
+    }
 
     func requestPermission() async -> Bool { true }
 
@@ -103,7 +117,7 @@ final class FixtureAudioRecorder: AudioRecording {
         guard startedAt != nil else { throw .notRecording }
         let duration = max(currentTime, 0.1)
         startedAt = nil
-        let url = CaptureStorage.newAudioURL()
+        let url = destination ?? CaptureStorage.newAudioURL()
         let sampleRate = 16_000.0
         guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate, channels: 1, interleaved: true),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(duration * sampleRate))

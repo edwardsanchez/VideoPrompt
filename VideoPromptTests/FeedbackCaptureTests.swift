@@ -8,6 +8,7 @@ import Testing
 /// A recorder whose clock the test controls. Stopping writes a tiny placeholder file.
 @MainActor
 final class ManualClockRecorder: AudioRecording {
+    var destination: URL?
     var permissionGranted = true
     var currentTime: Double = 0
     var level: Double = 0
@@ -24,7 +25,7 @@ final class ManualClockRecorder: AudioRecording {
     func stop() throws(AudioRecordingError) -> RecordedAudio {
         guard isRecording else { throw .notRecording }
         isRecording = false
-        let url = CaptureStorage.newAudioURL()
+        let url = destination ?? CaptureStorage.newAudioURL()
         FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: Data([0, 1, 2, 3]))
         recordedFiles.append(url)
         return RecordedAudio(url: url, duration: currentTime)

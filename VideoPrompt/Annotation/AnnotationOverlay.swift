@@ -1,10 +1,32 @@
 import SwiftUI
 
+/// The drawing layer shares gesture handling across media without owning a recorder.
+@MainActor
+protocol AnnotationTarget {
+    var imageSize: CGSize { get }
+    var isStillImage: Bool { get }
+    var canAnnotate: Bool { get }
+    var currentFrameKey: Int { get }
+    var isPlayingContinuously: Bool { get }
+    var visibleMarks: [Mark] { get }
+    var allMarks: [Mark] { get }
+    func beginMark() -> MarkAnchor?
+    func commitMark(_ shape: MarkShape, anchor: MarkAnchor) -> Mark?
+}
+
+extension VideoWindowModel: AnnotationTarget {
+    var imageSize: CGSize { source.metadata.presentationSize }
+    var isStillImage: Bool { source.isStillImage }
+    var isPlayingContinuously: Bool { playback?.isPlaying == true && playback?.isScrubbing != true }
+    var allMarks: [Mark] { capture.marks }
+}
+
 /// Draws marks over the video and turns clicks and drags on the video image into new marks.
 ///
 /// Marks linger for a few seconds after they're drawn or their frame is revisited, then fade.
-struct AnnotationOverlay: View {
-    let model: VideoWindowModel
+struct AnnotationOverlay<Target: AnnotationTarget>: View {
+    let model: Target
+    var revealOnAppear = false
 
     @State private var surfaceSize: CGSize = .zero
     @State private var draft: DraftMark?
@@ -12,7 +34,7 @@ struct AnnotationOverlay: View {
     @State private var presence = MarkPresence()
 
     var body: some View {
-        let mapper = VideoCoordinateMapper(surfaceSize: surfaceSize, videoSize: model.source.metadata.presentationSize)
+        let mapper = VideoCoordinateMapper(surfaceSize: surfaceSize, videoSize: model.imageSize)
         ZStack {
             ForEach(shownMarks) { mark in
                 MarkCanvas(shape: mark.shape, mapper: mapper, isDraft: false)
@@ -33,9 +55,9 @@ struct AnnotationOverlay: View {
         .onChange(of: model.canAnnotate) {
             draft = nil
         }
-        .onChange(of: model.currentFrameKey) {
+        .onChange(of: model.currentFrameKey, initial: revealOnAppear) {
             let onFrame = model.visibleMarks.map(\.id)
-            if model.playback?.isPlaying != true || model.playback?.isScrubbing == true {
+            if !model.isPlayingContinuously {
                 // The person moved the timeline: clear the old frame's marks now.
                 withAnimation(.smooth(duration: 0.25)) {
                     presence.leaveFrame(keeping: onFrame)
@@ -48,7 +70,7 @@ struct AnnotationOverlay: View {
         }
         .accessibilityElement()
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel(model.source.isStillImage ? "Image" : "Video")
+        .accessibilityLabel(model.isStillImage ? "Image" : "Video")
         .accessibilityValue(markCountDescription)
         .accessibilityHint(model.canAnnotate ? "Click to place a point, or drag to draw a rectangle." : "")
         .accessibilityIdentifier("video.surface")
@@ -57,7 +79,7 @@ struct AnnotationOverlay: View {
     /// Marks currently lingering on screen.
     private var shownMarks: [Mark] {
         let onFrame = Set(model.visibleMarks.map(\.id))
-        return model.capture.marks.filter { presence.isVisible($0.id, isOnCurrentFrame: onFrame.contains($0.id)) }
+        return model.allMarks.filter { presence.isVisible($0.id, isOnCurrentFrame: onFrame.contains($0.id)) }
     }
 
     private var markCountDescription: String {
