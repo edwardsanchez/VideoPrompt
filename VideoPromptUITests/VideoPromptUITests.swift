@@ -296,8 +296,7 @@ final class VideoPromptUITests: XCTestCase {
     }
 
     @MainActor
-    func testImageBatchReview() throws {
-        let names = ["Acorn.png", "Boat-" + String(repeating: "revision-", count: 15) + "regular.jpg", "Cloud.png"]
+    private func writeBatchImages(_ names: [String]) throws {
         for (i, name) in names.enumerated() {
             let url = workDirectory.appending(path: name)
             let ctx = try XCTUnwrap(CGContext(data: nil, width: 512, height: 512, bitsPerComponent: 8,
@@ -317,24 +316,102 @@ final class VideoPromptUITests: XCTestCase {
             CGImageDestinationAddImage(dest, try XCTUnwrap(ctx.makeImage()), nil)
             XCTAssertTrue(CGImageDestinationFinalize(dest))
         }
+    }
+
+    @MainActor
+    private func batchApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-VideoPromptUITesting"]
         app.launchEnvironment["VIDEOPROMPT_UITEST_GESTURE_GUIDE"] = "hide"
         app.launchEnvironment["VIDEOPROMPT_UITEST_BATCH_ROOT"] = workDirectory.appending(path: "Sessions").path(percentEncoded: false)
+        return app
+    }
+
+    @MainActor
+    private func openSavedBatch(_ names: [String]) async throws -> XCUIApplication {
+        try writeBatchImages(names)
+        let directory = workDirectory.appending(path: "Sessions/\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let review = directory.appending(path: "Approval.vpbatch")
+        let images: [[String: Any]] = names.map {
+            ["url": workDirectory.appending(path: $0).absoluteString, "width": 512, "height": 512]
+        }
+        try JSONSerialization.data(withJSONObject: images).write(to: review)
+        let app = batchApp()
+        app.launch()
+        if app.windows["open-panel"].firstMatch.waitForExistence(timeout: 3) {
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        let target = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "VideoPrompt.app")
+        _ = try await NSWorkspace.shared.open([review], withApplicationAt: target, configuration: .init())
+        XCTAssertTrue(app.buttons["batch.record"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        return app
+    }
+
+    @MainActor
+    func testApprovalShortcutWithSidebarFocus() async throws {
+        let names = ["Acorn.png", "Arrow.jpg", "Boat.png", "Cloud.png", "Door.png"]
+        let app = try await openSavedBatch(names)
+        let filename = app.staticTexts["batch.filename"].firstMatch
+        let count = app.staticTexts["batch.count"].firstMatch
+        let approve = app.buttons["batch.approve"].firstMatch
+        app.staticTexts["batch.row.2"].firstMatch.click()
+        XCTAssertTrue(waitFor(filename, labelContains: names[2]))
+
+        // The list has focus. A must approve Boat and advance once, even with A matches above it.
+        app.typeKey("a", modifierFlags: [])
+        XCTAssertTrue(waitFor(filename, labelContains: names[3]), "Expected Cloud after approving Boat, got \(String(describing: filename.value))")
+        XCTAssertTrue(waitFor(count, labelContains: "1 of 5 approved"))
+        app.typeKey(.upArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor(filename, labelContains: names[2]))
+        XCTAssertTrue(waitFor(approve, labelContains: "Revoke Approval"))
+        app.typeKey("a", modifierFlags: [])
+        XCTAssertTrue(waitFor(count, labelContains: "0 of 5 approved"))
+        XCTAssertTrue(waitFor(filename, labelContains: names[2]))
+
+        // Other filename initials must not start type selection either.
+        app.staticTexts["batch.row.3"].firstMatch.click()
+        app.typeKey("b", modifierFlags: [])
+        XCTAssertTrue(waitFor(filename, labelContains: names[3]))
+        app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor(filename, labelContains: names[4]))
+        app.typeKey("a", modifierFlags: [])
+        XCTAssertTrue(waitFor(approve, labelContains: "Revoke Approval"))
+        XCTAssertTrue(waitFor(filename, labelContains: names[4]))
+
+        // Repeated approvals must keep advancing while recording with focus back in the list.
+        let record = app.buttons["batch.record"].firstMatch
+        record.click()
+        XCTAssertTrue(waitFor(record, labelContains: "Pause Recording"))
+        app.staticTexts["batch.row.1"].firstMatch.click()
+        for _ in 0..<3 { app.typeKey("a", modifierFlags: []) }
+        XCTAssertTrue(waitFor(count, labelContains: "4 of 5 approved"))
+        XCTAssertTrue(waitFor(filename, labelContains: names[4]))
+        XCTAssertTrue(waitFor(record, labelContains: "Pause Recording"))
+        record.click()
+        app.typeKey("w", modifierFlags: .command)
+    }
+
+    @MainActor
+    func testImageBatchReview() throws {
+        let names = ["Acorn.png", "Boat-" + String(repeating: "revision-", count: 15) + "regular.jpg", "Cloud.png"]
+        try writeBatchImages(names)
+        let app = batchApp()
         app.launch()
         let panel = app.windows["open-panel"].firstMatch
         if panel.waitForExistence(timeout: 3) { app.typeKey(.escape, modifierFlags: []) }
         app.menuBars.menuBarItems["File"].click()
         app.menuItems["Open Image Batch…"].click()
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
-        goToPath(workDirectory.appending(path: "Acorn.png").path(percentEncoded: false), in: app)
+        goToPath(workDirectory.appending(path: names[0]).path(percentEncoded: false), in: app)
+        XCTAssertTrue(panel.sheets.firstMatch.waitForNonExistence(timeout: 5))
         app.typeKey("a", modifierFlags: .command)
-        panel.buttons["Open"].firstMatch.click()
+        app.typeKey(.return, modifierFlags: [])
         let record = app.buttons["batch.record"].firstMatch
+        XCTAssertTrue(record.waitForExistence(timeout: 8), app.debugDescription)
         let approve = app.buttons["batch.approve"].firstMatch
         let count = app.descendants(matching: .any)["batch.count"].firstMatch
         let surface = app.descendants(matching: .any)["video.surface"].firstMatch
-        XCTAssertTrue(record.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(waitFor(count, labelContains: "0 of 3 approved"), app.debugDescription)
         XCTAssertFalse(app.buttons["toolbar.record"].exists)
         XCTAssertFalse(app.buttons["playback.nextFrame"].exists)

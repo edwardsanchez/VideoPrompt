@@ -123,6 +123,8 @@ private struct BatchSidebar: View {
                     .padding(.vertical, 4)
                     .help(image.url.path(percentEncoded: false))
                     .tag(index)
+                    // A belongs to Approve Image even when the sidebar has keyboard focus.
+                    .typeSelectEquivalent("")
                     .accessibilityIdentifier("batch.row.\(index)")
                 }
             }
