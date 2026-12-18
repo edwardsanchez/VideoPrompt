@@ -100,6 +100,12 @@ ditto build/DerivedData/Build/Products/Release/VideoPrompt.app /Applications/Vid
 If transcription or saving fails, or you cancel the Replace question, the recording isn't
 lost. A banner lets you retry, save, or discard it.
 
+### Zoom an image
+
+Pinch on the trackpad or press **⌘+** and **⌘−** in a single image or a batch.
+Zoom follows the pointer over the image and uses the center otherwise. Press **⌘0**
+to fit the whole image again. Each new batch image starts at fit.
+
 ### Review an image batch
 
 Drag two or more PNG or JPEG files together onto the VideoPrompt Dock icon, open

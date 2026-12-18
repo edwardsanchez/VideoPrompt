@@ -26,15 +26,14 @@ extension VideoWindowModel: AnnotationTarget {
 /// Marks linger for a few seconds after they're drawn or their frame is revisited, then fade.
 struct AnnotationOverlay<Target: AnnotationTarget>: View {
     let model: Target
+    let mapper: VideoCoordinateMapper
     var revealOnAppear = false
 
-    @State private var surfaceSize: CGSize = .zero
     @State private var draft: DraftMark?
     @State private var isIgnoringGesture = false
     @State private var presence = MarkPresence()
 
     var body: some View {
-        let mapper = VideoCoordinateMapper(surfaceSize: surfaceSize, videoSize: model.imageSize)
         ZStack {
             ForEach(shownMarks) { mark in
                 MarkCanvas(shape: mark.shape, mapper: mapper, isDraft: false)
@@ -47,11 +46,6 @@ struct AnnotationOverlay<Target: AnnotationTarget>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .gesture(markGesture(mapper: mapper), isEnabled: model.canAnnotate)
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            surfaceSize = size
-        }
         .onChange(of: model.canAnnotate) {
             draft = nil
         }
@@ -71,7 +65,7 @@ struct AnnotationOverlay<Target: AnnotationTarget>: View {
         .accessibilityElement()
         .accessibilityAddTraits(.isImage)
         .accessibilityLabel(model.isStillImage ? "Image" : "Video")
-        .accessibilityValue(markCountDescription)
+        .accessibilityValue(surfaceDescription)
         .accessibilityHint(model.canAnnotate ? "Click to place a point, or drag to draw a rectangle." : "")
         .accessibilityIdentifier("video.surface")
     }
@@ -82,9 +76,11 @@ struct AnnotationOverlay<Target: AnnotationTarget>: View {
         return model.allMarks.filter { presence.isVisible($0.id, isOnCurrentFrame: onFrame.contains($0.id)) }
     }
 
-    private var markCountDescription: String {
+    private var surfaceDescription: String {
         let count = model.visibleMarks.count
-        return count == 1 ? "1 mark on this frame" : "\(count) marks on this frame"
+        let marks = count == 1 ? "1 mark on this frame" : "\(count) marks on this frame"
+        guard model.isStillImage else { return marks }
+        return "\(marks), \(Int((mapper.zoom.scale * 100).rounded()))% of fit"
     }
 
     private func fadeExpiredMarks() async {

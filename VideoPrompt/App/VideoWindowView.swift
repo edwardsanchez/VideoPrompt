@@ -106,18 +106,22 @@ private struct SaveConflictAlert: ViewModifier {
 private struct VideoStage: View {
     let model: VideoWindowModel
 
+    @State private var surfaceSize: CGSize = .zero
+
     var body: some View {
-        ZStack {
+        Group {
             if let image = model.source.metadata.stillImage {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
+                ZoomableImage(bitmap: image, model: model)
+                    .id(model.source.url)
             } else if let playback = model.playback {
                 PlayerSurface(player: playback.player)
+                    .overlay {
+                        AnnotationOverlay(model: model, mapper: VideoCoordinateMapper(
+                            surfaceSize: surfaceSize, videoSize: model.imageSize
+                        ))
+                    }
+                    .onGeometryChange(for: CGSize.self, of: { $0.size }) { surfaceSize = $0 }
             }
-            AnnotationOverlay(model: model)
         }
         .background(.black)
         .overlay {

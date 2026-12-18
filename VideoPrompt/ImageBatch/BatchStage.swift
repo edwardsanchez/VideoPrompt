@@ -10,14 +10,10 @@ struct BatchStage: View {
         let image = model.images[index]
         ZStack {
             if let bitmap {
-                Image(decorative: bitmap, scale: 1)
-                    .resizable()
-                    .aspectRatio(image.size.width / image.size.height, contentMode: .fit)
-                    .background(.white)
-                    .allowsHitTesting(false)
-                AnnotationOverlay(
+                ZoomableImage(
+                    bitmap: bitmap,
                     model: BatchAnnotationTarget(model: model, index: index, takeID: model.progress.takes.last?.id),
-                    revealOnAppear: true
+                    isBatch: true
                 )
             } else if let failure {
                 ContentUnavailableView("Image Unavailable", systemImage: "photo.badge.exclamationmark",

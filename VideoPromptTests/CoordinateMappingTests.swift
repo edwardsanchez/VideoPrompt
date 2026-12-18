@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+import SwiftUI
 @testable import VideoPrompt
 
 struct CoordinateMappingTests {
@@ -86,5 +87,78 @@ struct CoordinateMappingTests {
         let rect = NormalizedRect(corner: NormalizedPoint(x: 0.8, y: 0.2), corner: NormalizedPoint(x: 0.3, y: 0.6))
         #expect(abs(rect.x - 0.3) < 1e-12 && abs(rect.y - 0.2) < 1e-12)
         #expect(abs(rect.width - 0.5) < 1e-12 && abs(rect.height - 0.4) < 1e-12)
+    }
+
+    @Test func pinchAndKeyStepsPreserveTheSourcePointUnderTheCursor() {
+        var view = mapper(640, 480)
+        let cursor = CGPoint(x: 160, y: 330)
+        let source = NormalizedPoint(x: 0.25, y: 0.75)
+        for factor in [1.25, 1.72, 0.8, 0.5, 0.65, 1.25] {
+            view.zoom = view.zoom.magnified(by: factor, at: cursor, in: view.fitRect)
+            #expect(close(view.normalizedPoint(for: cursor), source))
+        }
+        let next = CGPoint(x: 275, y: 240)
+        view.zoom = ImageZoom().magnified(by: 2, at: cursor, in: view.fitRect)
+        let underNext = view.clampedNormalizedPoint(for: next)
+        view.zoom = view.zoom.magnified(by: 1.25, at: next, in: view.fitRect)
+        #expect(close(view.normalizedPoint(for: next), underNext))
+    }
+
+    @Test func animatedZoomAndResetKeepTheAnchorAndMarksAligned() {
+        var view = mapper(640, 480)
+        let cursor = CGPoint(x: 160, y: 330)
+        let target = view.zoom.magnified(by: 1.25, at: cursor, in: view.fitRect)
+        let start = view.zoom.animatableData
+        let end = target.animatableData
+        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0, 0.5, 0.0] {
+            view.zoom.animatableData = start + (end - start).scaled(by: fraction)
+            #expect(abs(view.videoRect.width - CGFloat(640 + 160 * fraction)) < 1e-9)
+            #expect(close(view.normalizedPoint(for: cursor), NormalizedPoint(x: 0.25, y: 0.75)))
+            #expect(view.surfacePoint(for: NormalizedPoint(x: 0.5, y: 0.5))
+                    == CGPoint(x: 320 + 40 * fraction, y: 240 - 22.5 * fraction))
+        }
+        #expect(view.videoRect == view.fitRect)
+    }
+
+    @Test func changingAnchorsWhileCrossingFitDoesNotMoveTheNewTarget() {
+        var view = mapper(640, 480)
+        view.zoom = view.zoom.magnified(by: 1.25, at: CGPoint(x: 160, y: 330), in: view.fitRect)
+        let next = CGPoint(x: 450, y: 220)
+        let source = view.clampedNormalizedPoint(for: next)
+        for factor in [0.8, 0.8, 1.25, 1.25] {
+            view.zoom = view.zoom.magnified(by: factor, at: next, in: view.fitRect)
+            #expect(close(view.normalizedPoint(for: next), source))
+        }
+    }
+
+    @Test func zoomUsesTheCenterOutsideTheImageAndPreservesItOnResize() {
+        var view = mapper(640, 480)
+        let center = CGPoint(x: 320, y: 240)
+        for cursor in [nil, CGPoint(x: 150, y: 20), CGPoint(x: -10, y: 60)] {
+            view.zoom = ImageZoom().magnified(by: 2, at: cursor, in: view.fitRect)
+            #expect(view.videoRect == CGRect(x: -320, y: -120, width: 1280, height: 720))
+        }
+        view.zoom = ImageZoom().magnified(by: 2, at: CGPoint(x: 160, y: 330), in: view.fitRect)
+        let focus = view.clampedNormalizedPoint(for: center)
+        view.zoom = view.zoom.magnified(by: 1.25, at: nil, in: view.fitRect)
+        #expect(close(view.normalizedPoint(for: center), focus))
+        view.surfaceSize = CGSize(width: 1200, height: 180)
+        #expect(close(view.normalizedPoint(for: CGPoint(x: 600, y: 90)), focus))
+    }
+
+    @Test func zoomedMarksUseOriginalCoordinatesAndFitRestoresTheWholeImage() {
+        var view = mapper(640, 480)
+        view.zoom = view.zoom.magnified(by: 2, at: CGPoint(x: 160, y: 330), in: view.fitRect)
+        #expect(view.videoRect == CGRect(x: -160, y: -210, width: 1280, height: 720))
+        #expect(view.surfaceRect(for: NormalizedRect(x: 0.25, y: 0.5, width: 0.25, height: 0.25))
+                == CGRect(x: 160, y: 150, width: 320, height: 180))
+        #expect(close(view.normalizedPoint(for: CGPoint(x: 480, y: 150)), NormalizedPoint(x: 0.5, y: 0.5)))
+        view.zoom = view.zoom.magnified(by: 0.5, at: CGPoint(x: 160, y: 330), in: view.fitRect)
+        #expect(view.videoRect == view.fitRect)
+        view.zoom = view.zoom.magnified(by: 0.01, at: nil, in: view.fitRect)
+        #expect(view.zoom.scale == 0.125)
+        #expect(view.normalizedPoint(for: CGPoint(x: 90, y: 90)) == nil)
+        view.zoom = view.zoom.magnified(by: 1000, at: nil, in: view.fitRect)
+        #expect(view.zoom.scale == 16)
     }
 }

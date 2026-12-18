@@ -21,6 +21,7 @@ struct VideoPromptApp: App {
         .defaultSize(width: 960, height: 640)
         .commands {
             OpenBatchCommands()
+            ImageZoomCommands()
             PlaybackCommands()
             FeedbackCommands()
             HelpCommands()

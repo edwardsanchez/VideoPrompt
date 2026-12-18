@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import SwiftUI
 
 /// Converts between the playback surface's coordinates and normalized video-image coordinates.
 ///
@@ -8,8 +9,12 @@ nonisolated struct VideoCoordinateMapper: Sendable, Equatable {
     var surfaceSize: CGSize
     var videoSize: CGSize
 
-    /// The rectangle the video image occupies inside the surface, top-left origin.
-    var videoRect: CGRect {
+    var zoom = ImageZoom()
+
+    /// Drawing and hit testing use the full image rect, including any cropped edges.
+    var videoRect: CGRect { zoom.rect(in: fitRect) }
+
+    var fitRect: CGRect {
         guard surfaceSize.width > 0, surfaceSize.height > 0, videoSize.width > 0, videoSize.height > 0 else {
             return .zero
         }
@@ -46,5 +51,44 @@ nonisolated struct VideoCoordinateMapper: Sendable, Equatable {
     func surfaceRect(for rect: NormalizedRect) -> CGRect {
         let origin = surfacePoint(for: NormalizedPoint(x: rect.x, y: rect.y))
         return CGRect(x: origin.x, y: origin.y, width: rect.width * videoRect.width, height: rect.height * videoRect.height)
+    }
+}
+
+/// Zoom is relative to aspect fit. Storing the offset in fitted image units keeps
+/// the same part of the image centered when the window or sidebar changes size.
+nonisolated struct ImageZoom: Equatable, Sendable, Animatable {
+    private(set) var scale: CGFloat = 1
+    private var offset: CGSize = .zero
+
+    var animatableData: AnimatablePair<CGFloat, CGSize.AnimatableData> {
+        get { AnimatablePair(scale, offset.animatableData) }
+        set {
+            scale = newValue.first
+            offset.animatableData = newValue.second
+        }
+    }
+
+    func rect(in fit: CGRect) -> CGRect {
+        CGRect(x: fit.midX + fit.width * (offset.width - scale / 2),
+               y: fit.midY + fit.height * (offset.height - scale / 2),
+               width: fit.width * scale, height: fit.height * scale)
+    }
+
+    func magnified(by factor: CGFloat, at cursor: CGPoint?, in fit: CGRect) -> Self {
+        guard !fit.isEmpty, factor.isFinite, factor > 0 else { return self }
+        let next = min(16, max(0.125, scale * factor))
+        let ratio = next / scale
+        let center = CGPoint(x: fit.midX, y: fit.midY)
+        let image = rect(in: fit)
+        let fallback = image.contains(center) ? center : CGPoint(x: image.midX, y: image.midY)
+        let anchor = cursor.flatMap { image.contains($0) ? $0 : nil } ?? fallback
+
+        // Scale the image center around the anchor. Only an explicit Zoom to Fit
+        // should recenter the image if the pointer moves between zoom steps.
+        var result = self
+        result.scale = next
+        result.offset.width = offset.width * ratio + (anchor.x - center.x) / fit.width * (1 - ratio)
+        result.offset.height = offset.height * ratio + (anchor.y - center.y) / fit.height * (1 - ratio)
+        return result
     }
 }

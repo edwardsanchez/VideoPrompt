@@ -328,6 +328,76 @@ final class VideoPromptUITests: XCTestCase {
     }
 
     @MainActor
+    private func checkImageZoom(in app: XCUIApplication) throws {
+        let surface = app.descendants(matching: .any)["video.surface"].firstMatch
+        XCTAssertTrue(waitFor(surface, labelContains: "100% of fit"))
+        let side = min(surface.frame.width, surface.frame.height)
+        let center = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.withOffset(CGVector(dx: side * 0.2, dy: 0)).hover()
+        app.typeKey("=", modifierFlags: .command)
+        XCTAssertTrue(waitFor(surface, labelContains: "125% of fit"), app.debugDescription)
+
+        // The circle's left edge moves from 23.4% to 11.8% with the pointer
+        // at 70%, or to 16.8% with a centered zoom. Sample between those edges.
+        func sample() throws -> CGFloat {
+            let image = try XCTUnwrap(NSBitmapImageRep(data: surface.screenshot().pngRepresentation))
+            let x = image.pixelsWide / 2 - Int(0.36 * Double(min(image.pixelsWide, image.pixelsHigh)))
+            let pixel = try XCTUnwrap(image.colorAt(x: x, y: image.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            return pixel.redComponent
+        }
+        XCTAssertLessThan(try sample(), 0.4)
+        attachScreenshot(app, name: "Image zoomed about the pointer")
+        app.typeKey("-", modifierFlags: .command)
+        XCTAssertTrue(waitFor(surface, labelContains: "100% of fit"))
+        app.menuBars.menuBarItems["File"].hover()
+        app.typeKey("=", modifierFlags: [.command, .shift])
+        XCTAssertTrue(waitFor(surface, labelContains: "125% of fit"))
+        XCTAssertGreaterThan(try sample(), 0.8)
+        app.typeKey("0", modifierFlags: .command)
+        XCTAssertTrue(waitFor(surface, labelContains: "100% of fit"))
+    }
+
+    @MainActor
+    func testSingleImageZoom() async throws {
+        try writeBatchImages(["Circle.png"])
+        let app = batchApp()
+        app.launch()
+        if app.windows["open-panel"].firstMatch.waitForExistence(timeout: 3) {
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        let target = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "VideoPrompt.app")
+        let url = workDirectory.appending(path: "Circle.png")
+        _ = try await NSWorkspace.shared.open([url], withApplicationAt: target, configuration: .init())
+        try checkImageZoom(in: app)
+        let output = workDirectory.appending(path: "Circle Feedback.json")
+        try recordAndSave(in: app, to: output) { surface in
+            let side = min(surface.frame.width, surface.frame.height)
+            let center = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            center.withOffset(CGVector(dx: side * 0.3, dy: -side * 0.3)).hover()
+            app.typeKey("=", modifierFlags: .command)
+            XCTAssertTrue(self.waitFor(surface, labelContains: "125% of fit"))
+            center.click()
+            XCTAssertTrue(self.waitFor(surface, labelContains: "1 mark on this frame"))
+        }
+        let marks = try XCTUnwrap(loadExport(output)["marks"] as? [[String: Any]])
+        let point = try XCTUnwrap(marks.first?["point"] as? [String: Double])
+        XCTAssertEqual(try XCTUnwrap(point["x"]), 0.56, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(point["y"]), 0.44, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testBatchImageZoom() async throws {
+        let app = try await openSavedBatch(["Circle.png", "Square.jpg"])
+        app.staticTexts["batch.row.0"].firstMatch.click()
+        try checkImageZoom(in: app)
+        app.typeKey("-", modifierFlags: .command)
+        let surface = app.descendants(matching: .any)["video.surface"].firstMatch
+        XCTAssertTrue(waitFor(surface, labelContains: "80% of fit"))
+        app.staticTexts["batch.row.1"].firstMatch.click()
+        XCTAssertTrue(waitFor(surface, labelContains: "100% of fit"))
+    }
+
+    @MainActor
     func testExternalImageBatch() async throws {
         let names = ["Acorn.png", "Boat.jpg", "Cloud.png"]
         try writeBatchImages(names)
