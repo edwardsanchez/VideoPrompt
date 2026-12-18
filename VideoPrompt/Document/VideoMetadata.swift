@@ -59,7 +59,7 @@ nonisolated struct VideoMetadata: Sendable, Equatable {
         return VideoMetadata(duration: duration.seconds, presentationSize: size, nominalFrameRate: Double(frameRate))
     }
 
-    private static func isImageURL(_ url: URL) -> Bool {
+    static func isImageURL(_ url: URL) -> Bool {
         ["png", "jpg", "jpeg"].contains(url.pathExtension.lowercased())
     }
 

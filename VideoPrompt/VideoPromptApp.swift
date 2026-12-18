@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct VideoPromptApp: App {
+    @NSApplicationDelegateAdaptor(DocumentOpenDelegate.self) private var documentOpenDelegate
     @AppStorage(GestureGuide.hasSeenKey) private var hasSeenGestureGuide = false
 
     init() {
@@ -48,5 +49,42 @@ struct VideoPromptApp: App {
         Settings {
             SettingsView()
         }
+    }
+}
+
+/// Finder and Dock opens arrive as a single request before AppKit splits them into documents.
+@MainActor
+final class DocumentOpenDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // SwiftUI's DocumentGroup consumes application(_:open:) before the adapted delegate.
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(openDocuments(_:reply:)),
+            forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenDocuments)
+        )
+    }
+
+    @objc private func openDocuments(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let list = event.paramDescriptor(forKeyword: keyDirectObject), list.numberOfItems > 0 else { return }
+        let urls = (1...list.numberOfItems).compactMap { list.atIndex($0)?.fileURLValue }
+
+        Task {
+            do {
+                let documents = try await Self.documents(for: urls, in: AppDependencies.batchDirectory)
+                for url in documents {
+                    do {
+                        _ = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+                    } catch {
+                        NSApp.presentError(error)
+                    }
+                }
+            } catch {
+                NSApp.presentError(error)
+            }
+        }
+    }
+
+    static func documents(for urls: [URL], in root: URL) async throws -> [URL] {
+        guard urls.count > 1, urls.allSatisfy(VideoMetadata.isImageURL) else { return urls }
+        return [try await BatchStore.create(urls: urls, in: root)]
     }
 }

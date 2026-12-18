@@ -2,8 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A separate document type lets macOS reopen a review without changing how opening
-/// one or more ordinary images from Finder works.
+/// A separate document type lets macOS reopen a review.
 @MainActor @Observable
 final class BatchDocument: ReadableDocument {
     static let readableContentTypes = [UTType(exportedAs: "app.amorfati.videoprompt.image-batch")]

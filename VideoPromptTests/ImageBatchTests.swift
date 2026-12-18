@@ -30,6 +30,25 @@ struct ImageBatchTests {
         }, factory: factory)
     }
 
+    @Test func externalOpenGroupsOnlyImagesFromOneRequest() async throws {
+        let media = try TestMedia()
+        let root = media.directory
+        let a = root.appending(path: "Zebra.JPEG")
+        let b = root.appending(path: "Apple.png")
+        let video = root.appending(path: "Clip.mov")
+        let saved = root.appending(path: "Review.vpbatch")
+        try makeImage(a, type: .jpeg)
+        try makeImage(b)
+        for files in [[a], [b], [video], [saved], [a, b, video], [saved, a]] {
+            let result = try await DocumentOpenDelegate.documents(for: files, in: root)
+            #expect(result == files)
+        }
+        let result = try await DocumentOpenDelegate.documents(for: [a, b], in: root)
+        try #require(result.count == 1)
+        let snapshot = try await BatchStore.open(result[0], in: root)
+        #expect(snapshot.images.map(\.name) == ["Zebra.JPEG", "Apple.png"])
+    }
+
     @Test func opensHeadersAndDecodesOrientedPreviews() async throws {
         let media = try TestMedia()
         let doc = try await document(in: media.directory)

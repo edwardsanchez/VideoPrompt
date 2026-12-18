@@ -328,6 +328,48 @@ final class VideoPromptUITests: XCTestCase {
     }
 
     @MainActor
+    func testExternalImageBatch() async throws {
+        let names = ["Acorn.png", "Boat.jpg", "Cloud.png"]
+        try writeBatchImages(names)
+        let app = batchApp()
+        app.launch()
+        if app.windows["open-panel"].firstMatch.waitForExistence(timeout: 3) {
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        let target = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "VideoPrompt.app")
+        let urls = names.map { workDirectory.appending(path: $0) }
+        _ = try await NSWorkspace.shared.open(urls, withApplicationAt: target, configuration: .init())
+        let count = app.staticTexts["batch.count"].firstMatch
+        XCTAssertTrue(waitFor(count, labelContains: "0 of 3 approved", timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.buttons["toolbar.record"].exists)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(count.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["toolbar.record"].exists)
+
+        _ = try await NSWorkspace.shared.open([urls[0]], withApplicationAt: target, configuration: .init())
+        XCTAssertTrue(app.buttons["toolbar.record"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(count.exists)
+    }
+
+    @MainActor
+    func testExternalImageBatchAtLaunch() async throws {
+        let names = ["Acorn.png", "Boat.jpg"]
+        try writeBatchImages(names)
+        let app = batchApp()
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.arguments = app.launchArguments
+        configuration.environment = app.launchEnvironment
+        configuration.createsNewApplicationInstance = true
+        let target = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "VideoPrompt.app")
+        let urls = names.map { workDirectory.appending(path: $0) }
+        let instance = try await NSWorkspace.shared.open(urls, withApplicationAt: target, configuration: configuration)
+        defer { instance.terminate() }
+        let count = app.staticTexts["batch.count"].firstMatch
+        XCTAssertTrue(waitFor(count, labelContains: "0 of 2 approved", timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.windows["open-panel"].firstMatch.exists)
+    }
+
+    @MainActor
     private func openSavedBatch(_ names: [String]) async throws -> XCUIApplication {
         try writeBatchImages(names)
         let directory = workDirectory.appending(path: "Sessions/\(UUID().uuidString)", directoryHint: .isDirectory)

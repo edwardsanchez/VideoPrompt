@@ -102,8 +102,9 @@ lost. A banner lets you retry, save, or discard it.
 
 ### Review an image batch
 
-Choose **File › Open Image Batch…** and select the images. Ordinary Open and Finder
-still open each file separately.
+Drag two or more PNG or JPEG files together onto the VideoPrompt Dock icon, open
+them together with VideoPrompt from Finder, or choose **File › Open Image Batch…**.
+Single images and selections that include videos open as individual documents.
 
 - Choose a thumbnail or press ↑ or ↓ to change images. Press **A** or click the toolbar
   checkmark to approve the selected image and advance. Approved images have a green
