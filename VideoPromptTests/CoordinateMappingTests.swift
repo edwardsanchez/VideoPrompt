@@ -161,4 +161,33 @@ struct CoordinateMappingTests {
         view.zoom = view.zoom.magnified(by: 1000, at: nil, in: view.fitRect)
         #expect(view.zoom.scale == 16)
     }
+
+    @Test func panningReachesEveryEdgeAndStopsThere() {
+        var view = mapper(640, 480)
+        func pan(_ x: CGFloat, _ y: CGFloat) {
+            view.zoom = view.zoom.panned(by: CGSize(width: x, height: y), in: view.fitRect, surface: view.surfaceSize)
+        }
+        // The letterboxed image already fits, so it stays put.
+        pan(50, 50)
+        #expect(view.videoRect == view.fitRect)
+
+        view.zoom = view.zoom.magnified(by: 2, at: nil, in: view.fitRect)
+        pan(30, -40)
+        #expect(view.videoRect == CGRect(x: -290, y: -160, width: 1280, height: 720))
+        pan(5000, 5000)
+        #expect(abs(view.videoRect.minX) < 1e-9 && abs(view.videoRect.minY) < 1e-9)
+        pan(-5000, -5000)
+        #expect(abs(view.videoRect.maxX - 640) < 1e-9 && abs(view.videoRect.maxY - 480) < 1e-9)
+        #expect(close(view.normalizedPoint(for: CGPoint(x: 640, y: 480)), NormalizedPoint(x: 1, y: 1)))
+    }
+
+    @Test func panningAnImageLeftPastItsEdgeOnlyBringsItBack() {
+        var view = mapper(640, 480)
+        view.zoom = view.zoom.magnified(by: 0.5, at: CGPoint(x: 0, y: 240), in: view.fitRect)
+        let start = view.videoRect
+        let fit = view.fitRect
+        #expect(view.zoom.panned(by: CGSize(width: -20, height: 0), in: fit, surface: view.surfaceSize).rect(in: fit) == start)
+        #expect(view.zoom.panned(by: CGSize(width: 20, height: 0), in: fit, surface: view.surfaceSize).rect(in: fit).minX == 20)
+        #expect(view.zoom.panned(by: CGSize(width: 900, height: 0), in: fit, surface: view.surfaceSize).rect(in: fit).midX == 320)
+    }
 }

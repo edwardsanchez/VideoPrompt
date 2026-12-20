@@ -17,9 +17,28 @@ private final class PinchEvent: NSEvent {
     override var timestamp: TimeInterval { ProcessInfo.processInfo.systemUptime }
 }
 
+private final class ScrollEvent: NSEvent {
+    var delta: CGSize = .zero
+    var number = 0
+    weak var target: NSWindow?
+    override var window: NSWindow? { target }
+    override var windowNumber: Int { number }
+    override var type: NSEvent.EventType { .scrollWheel }
+    override var locationInWindow: CGPoint { CGPoint(x: 100, y: 150) }
+    override var hasPreciseScrollingDeltas: Bool { true }
+    override var scrollingDeltaX: CGFloat { delta.width }
+    override var scrollingDeltaY: CGFloat { delta.height }
+    override var timestamp: TimeInterval { ProcessInfo.processInfo.systemUptime }
+}
+
+/// The test host may be inactive, where a window would otherwise swallow the first click.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 @MainActor
 struct ImagePinchTests {
-    @Test func pinchKeepsThePointerFixedWhileRecording() async throws {
+    @Test func pinchAndPanWhileRecordingAndAfterward() async throws {
         let context = try #require(CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8,
                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
@@ -36,7 +55,7 @@ struct ImagePinchTests {
         let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let view = NSHostingView(rootView: ZoomableImage(bitmap: bitmap, model: model))
+        let view = FirstMouseHostingView(rootView: ZoomableImage(bitmap: bitmap, model: model))
         window.contentView = view
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(150))
@@ -64,8 +83,57 @@ struct ImagePinchTests {
         try await pinch(1)
         #expect(try brightness(at: 290) < 0.1)
         #expect(try brightness(at: 310) > 0.9)
-        try await pinch(-0.5)
+
+        func scroll(_ x: CGFloat) async throws {
+            let event = ScrollEvent()
+            event.delta = CGSize(width: x, height: 0)
+            event.target = window
+            event.number = window.windowNumber
+            NSApp.sendEvent(event)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        func drag(from start: CGPoint, to end: CGPoint) async throws {
+            let steps: [(NSEvent.EventType, CGPoint)] = [
+                (.leftMouseDown, start),
+                (.leftMouseDragged, CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)),
+                (.leftMouseDragged, end), (.leftMouseUp, end),
+            ]
+            for (type, location) in steps {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                window.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+
+        // Scrolling moves the boundary with the fingers and stops at the image's edge.
+        try await scroll(-100)
+        #expect(try brightness(at: 190) < 0.1)
+        #expect(try brightness(at: 210) > 0.9)
+        try await scroll(5000)
+        #expect(try brightness(at: 380) < 0.1)
+
+        // The image is at its left edge. Half the thumb's travel shows its center.
+        try await drag(from: CGPoint(x: 50, y: 7), to: CGPoint(x: 144, y: 7))
+        #expect(try brightness(at: 190) < 0.1)
         #expect(try brightness(at: 210) > 0.9)
         #expect(model.visibleMarks.isEmpty)
+
+        // While recording, dragging the image draws. Otherwise it pans.
+        try await drag(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 160, y: 140))
+        #expect(model.visibleMarks.count == 1)
+        #expect(try brightness(at: 210) > 0.9)
+        model.capture.pause()
+        try #require(!model.canAnnotate)
+        try await Task.sleep(for: .milliseconds(50))
+        try await drag(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 200, y: 100))
+        #expect(try brightness(at: 290) < 0.1)
+        #expect(try brightness(at: 310) > 0.9)
+        #expect(model.visibleMarks.count == 1)
+
+        try await pinch(-0.5)
+        #expect(try brightness(at: 210) > 0.9)
     }
 }
