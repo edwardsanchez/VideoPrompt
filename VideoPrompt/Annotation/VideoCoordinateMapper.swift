@@ -91,4 +91,25 @@ nonisolated struct ImageZoom: Equatable, Sendable, Animatable {
         result.offset.height = offset.height * ratio + (anchor.y - center.y) / fit.height * (1 - ratio)
         return result
     }
+
+    /// Moves the image by a distance in surface points, stopping at its edges.
+    func panned(by translation: CGSize, in fit: CGRect, surface: CGSize) -> Self {
+        guard !fit.isEmpty else { return self }
+        let image = rect(in: fit)
+        let x = Self.position(image.minX, movedBy: translation.width, length: image.width, extent: surface.width)
+        let y = Self.position(image.minY, movedBy: translation.height, length: image.height, extent: surface.height)
+        var result = self
+        result.offset.width += (x - image.minX) / fit.width
+        result.offset.height += (y - image.minY) / fit.height
+        return result
+    }
+
+    /// An axis that fits rests at the center; a larger one can travel between its edges.
+    /// Zooming about the pointer can leave the image past those limits. Panning may then
+    /// bring it back, but must not snap it or push it farther away.
+    private static func position(_ start: CGFloat, movedBy delta: CGFloat, length: CGFloat, extent: CGFloat) -> CGFloat {
+        let slack = extent - length
+        let limits = slack >= 0 ? slack / 2...slack / 2 : slack...0
+        return min(max(start + delta, min(limits.lowerBound, start)), max(limits.upperBound, start))
+    }
 }

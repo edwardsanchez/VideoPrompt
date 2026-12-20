@@ -111,6 +111,10 @@ Pinch on the trackpad or press **⌘+** and **⌘−** in a single image or a ba
 Zoom follows the pointer over the image and uses the center otherwise. Press **⌘0**
 to fit the whole image again. Each new batch image starts at fit.
 
+When the image is larger than the window, scroll with two fingers or the mouse wheel, or
+drag the scroll bars, to move around. You can also drag the image itself when you aren't
+recording; while recording, dragging draws a rectangle.
+
 ### Review an image batch
 
 Drag two or more PNG or JPEG files together onto the VideoPrompt Dock icon, open

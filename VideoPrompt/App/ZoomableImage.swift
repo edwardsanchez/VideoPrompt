@@ -10,10 +10,16 @@ struct ZoomableImage<Target: AnnotationTarget>: View {
     @State private var zoom = ImageZoom()
     @GestureState private var pinch: ImageZoom?
     @State private var cursor: CGPoint?
+    @State private var panStart: ImageZoom?
 
     var body: some View {
         let fit = VideoCoordinateMapper(surfaceSize: size, videoSize: model.imageSize).fitRect
-        ImagePresentation(bitmap: bitmap, model: model, isBatch: isBatch, size: size, zoom: pinch ?? zoom)
+        ImagePresentation(bitmap: bitmap, model: model, isBatch: isBatch, size: size, onPan: pan, zoom: pinch ?? zoom)
+            .background {
+                ScrollWheelReader { translation in
+                    zoom = zoom.panned(by: translation, in: fit, surface: size)
+                }
+            }
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
             .onContinuousHover { phase in
                 switch phase {
@@ -36,6 +42,19 @@ struct ZoomableImage<Target: AnnotationTarget>: View {
             ))
     }
 
+    /// Follows a drag by its total translation, so the image stays with the pointer
+    /// after it passes an edge and returns. `nil` ends the drag.
+    private func pan(_ translation: CGSize?) {
+        guard let translation else {
+            panStart = nil
+            return
+        }
+        let start = panStart ?? zoom
+        panStart = start
+        let fit = VideoCoordinateMapper(surfaceSize: size, videoSize: model.imageSize).fitRect
+        zoom = start.panned(by: translation, in: fit, surface: size)
+    }
+
     private func animate(to value: ImageZoom) {
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
             zoom = value
@@ -50,7 +69,10 @@ private struct ImagePresentation<Target: AnnotationTarget>: View, Animatable {
     let model: Target
     let isBatch: Bool
     let size: CGSize
+    let onPan: (CGSize?) -> Void
     nonisolated var zoom: ImageZoom
+
+    @GestureState private var drag: CGSize?
 
     nonisolated var animatableData: ImageZoom.AnimatableData {
         get { zoom.animatableData }
@@ -60,6 +82,10 @@ private struct ImagePresentation<Target: AnnotationTarget>: View, Animatable {
     var body: some View {
         let mapper = VideoCoordinateMapper(surfaceSize: size, videoSize: model.imageSize, zoom: zoom)
         let rect = mapper.videoRect
+        // Dragging draws marks while recording. Otherwise it moves the image.
+        let overflows = ImageScrollBar.overflows(rect.minX, rect.width, in: size.width)
+            || ImageScrollBar.overflows(rect.minY, rect.height, in: size.height)
+        let canDrag = overflows && !model.canAnnotate
         AnnotationOverlay(model: model, mapper: mapper, revealOnAppear: isBatch)
             .background {
                 Image(decorative: bitmap, scale: 1)
@@ -70,6 +96,19 @@ private struct ImagePresentation<Target: AnnotationTarget>: View, Animatable {
                     .allowsHitTesting(false)
             }
             .clipped()
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($drag) { value, state, _ in state = value.translation },
+                isEnabled: canDrag
+            )
+            .onChange(of: drag) { onPan(drag) }
+            .pointerStyle(canDrag ? (drag == nil ? .grabIdle : .grabActive) : nil)
+            .overlay(alignment: .bottomLeading) {
+                ImageScrollBar(axis: .horizontal, start: rect.minX, length: rect.width, extent: size.width, onPan: onPan)
+            }
+            .overlay(alignment: .topTrailing) {
+                ImageScrollBar(axis: .vertical, start: rect.minY, length: rect.height, extent: size.height, onPan: onPan)
+            }
     }
 }
 
