@@ -13,7 +13,7 @@
 VideoPrompt is a macOS app for giving feedback on screen recordings, animations, and UI
 captures, and still images. Open a video or PNG/JPEG, start recording, and speak and point.
 Scrub through videos as needed.
-Click to mark a spot, or drag to outline an area. When you stop, VideoPrompt
+Click to mark a spot, or drag to outline an area. When you finish, VideoPrompt
 transcribes what you said and saves a single JSON file. The file ties every sentence and
 every mark to the exact frames you were looking at.
 
@@ -91,11 +91,16 @@ ditto build/DerivedData/Build/Products/Release/VideoPrompt.app /Applications/Vid
    - **Drag on the source image** to outline an area with a rectangle.
 
    A small waveform next to the microphone icon moves while the microphone hears you.
-4. **Stop recording.** Press the stop button or ⇧⌘R. VideoPrompt finalizes the transcript
-   and saves it next to the source as `<source name> Feedback.json`. If that file already
+4. **Pause and resume.** Press the pause button or ⇧⌘R to take a break, and again to
+   continue. Each pause transcribes what you just said in the background. You can resume
+   right away.
+5. **Finish the review.** Click **Finish Review** or press ⇧⌘E, while recording or paused.
+   VideoPrompt combines everything into one file and saves it next to the source as `<source name> Feedback.json`. If that file already
    exists, it asks whether to **Replace** it or **Keep Both**. Keep Both saves the new one
    as `<source name> Feedback 2.json`, then `3`, and so on.
-5. **Give the JSON to your agent**, together with the video or image if the agent can read it.
+6. **Give the JSON to your agent**, together with the video or image if the agent can read it.
+
+Closing the window before you finish deletes the recording. Only image batches autosave.
 
 If transcription or saving fails, or you cancel the Replace question, the recording isn't
 lost. A banner lets you retry, save, or discard it.
@@ -145,8 +150,8 @@ goes to the image at its midpoint with a note to verify the assignment.
 | Play / pause | Space |
 | Previous / next frame | ← / → |
 | Go to beginning | ⌘← |
-| Start / stop recording | ⇧⌘R |
-| Save feedback | ⇧⌘E |
+| Start / pause / resume recording | ⇧⌘R |
+| Finish review, or save unsaved feedback | ⇧⌘E |
 | Gesture guide | ⌘? |
 
 The Playback and Feedback menus follow the front window. In a batch, Feedback lists
@@ -265,7 +270,8 @@ How to read it:
   span and navigation span refers to frame 1 at time zero. The recording clock still tracks
   speech and marks independently. The source file remains unchanged.
 
-- **Two clocks.** `audio*Seconds` fields count time into the feedback recording. `source`
+- **Two clocks.** `audio*Seconds` fields count time into the feedback recording, excluding
+  pauses. `source`
   positions are times in the video. Every source position includes seconds, an
   `HH:MM:SS.mmm` timestamp, and a one-based `frame` number.
 - **`sourceSpans`** list every part of the video that was on screen while a sentence was

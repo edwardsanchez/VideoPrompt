@@ -48,19 +48,21 @@ struct FeedbackCommands: Commands {
             if let batch {
                 BatchFeedbackCommands(model: batch)
             } else {
-                Button(window?.capture.isRecording == true ? "Stop Recording" : "Start Recording") {
+                Button(window?.capture.recordTitle ?? "Start Recording") {
                     window?.capture.toggleRecording()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(!(window?.capture.canStartRecording == true || window?.capture.canStopRecording == true))
+                .disabled(window?.capture.canRecord != true)
 
                 Divider()
 
-                Button("Save Feedback") {
-                    window?.capture.save()
+                // One item, because finishing and saving again share a shortcut and never overlap.
+                Button(window?.capture.canSave == true ? "Save Feedback" : "Finish Review") {
+                    guard let capture = window?.capture else { return }
+                    if capture.canSave { capture.save() } else { capture.finishReview() }
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(window?.capture.canSave != true)
+                .disabled(!(window?.capture.canFinish == true || window?.capture.canSave == true))
 
                 Button("Retry Transcription") {
                     window?.capture.retryTranscription()

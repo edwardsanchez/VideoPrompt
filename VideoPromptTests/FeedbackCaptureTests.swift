@@ -129,7 +129,7 @@ final class CaptureHarness {
         await capture.beginRecording()
         #expect(capture.phase == .recording)
         body()
-        capture.stopRecording()
+        capture.finishReview()
         await capture.waitForFinalization()
         // Saved files are read back; a capture waiting on a choice still holds its data.
         let data = if let pending = capture.exportData { pending } else { try savedData() }
@@ -327,7 +327,7 @@ struct FeedbackCaptureTests {
         #expect(conflict.fileName == "Demo Recording Feedback.json")
         #expect(conflict.keepBothName == "Demo Recording Feedback 2.json")
         #expect(harness.capture.phase == .readyToSave)
-        #expect(!harness.capture.canStartRecording)
+        #expect(!harness.capture.canRecord)
 
         harness.capture.resolveSaveConflict(replace: false)
         await harness.capture.waitForFinalization()
@@ -375,7 +375,7 @@ struct FeedbackCaptureTests {
         harness.capture.dismissSaveConflict()
         #expect(harness.capture.phase == .readyToSave)
         #expect(harness.capture.canSave)
-        #expect(harness.capture.hasUnsavedCapture)
+        #expect(harness.capture.hasTakes)
 
         harness.capture.save()
         await harness.capture.waitForFinalization()
@@ -395,18 +395,23 @@ struct FeedbackCaptureTests {
         await harness.capture.beginRecording()
         harness.recorder.currentTime = 2
         harness.capture.addMark(.point(NormalizedPoint(x: 0.5, y: 0.5)), anchor: harness.capture.makeAnchor(sourceTime: 0)!)
-        harness.capture.stopRecording()
+        harness.capture.finishReview()
         await harness.capture.waitForFinalization()
 
-        #expect(harness.capture.phase == .transcriptionFailed("The fixture provider failed."))
+        #expect(harness.capture.phase == .paused)
+        #expect(harness.capture.transcriptionError == "The fixture provider failed.")
         #expect(harness.capture.canRetryTranscription)
-        #expect(!harness.capture.canStartRecording)
+        #expect(harness.capture.canRecord)
+        #expect(!harness.capture.canFinish)
         #expect(harness.capture.marks.count == 1)
 
         harness.transcription.result = .success(TranscriptionOutput(locale: "en-GB", segments: [
             TranscribedSegment(text: "Second try.", start: 0.2, end: 1.8),
         ]))
         harness.capture.retryTranscription()
+        await harness.capture.waitForFinalization()
+        #expect(harness.capture.phase == .paused)
+        harness.capture.finishReview()
         await harness.capture.waitForFinalization()
 
         #expect(harness.capture.phase == .idle)
@@ -427,8 +432,8 @@ struct FeedbackCaptureTests {
             return
         }
         #expect(harness.capture.canSave)
-        #expect(harness.capture.hasUnsavedCapture)
-        #expect(!harness.capture.canStartRecording)
+        #expect(harness.capture.hasTakes)
+        #expect(!harness.capture.canRecord)
 
         try FileManager.default.createDirectory(at: harness.directory, withIntermediateDirectories: true)
         harness.capture.save()
@@ -442,12 +447,99 @@ struct FeedbackCaptureTests {
         let harness = CaptureHarness(segments: [TranscribedSegment(text: "Hi.", start: 0, end: 1)], createDirectory: false)
         _ = try await harness.record { harness.recorder.currentTime = 1 }
 
-        let audio = try #require(harness.capture.pendingCapture?.audio.url)
+        let audio = try #require(harness.capture.takes.first?.audio.url)
         harness.capture.discard()
         #expect(harness.capture.phase == .idle)
         #expect(harness.capture.exportData == nil)
         #expect(harness.capture.lastSavedURL == nil)
-        #expect(harness.capture.canStartRecording)
+        #expect(harness.capture.canRecord)
+        #expect(!FileManager.default.fileExists(atPath: audio.path(percentEncoded: false)))
+    }
+
+    @Test("Pausing transcribes a take, and finishing exports every take on one clock")
+    func pauseResumeAndFinish() async throws {
+        let harness = CaptureHarness(segments: [
+            TranscribedSegment(text: "One take.", start: 1, end: 2.5, words: [
+                TranscribedWord(text: "One", start: 1, end: 1.5), TranscribedWord(text: "take.", start: 1.5, end: 2.5),
+            ]),
+        ])
+        let capture = harness.capture
+        #expect(capture.recordTitle == "Start Recording")
+        #expect(!capture.canFinish)
+        harness.playback = PlaybackSnapshot(time: CaptureHarness.time(ofFrame: 100), rate: 0)
+        await capture.beginRecording()
+        #expect(capture.recordTitle == "Pause Recording")
+        harness.recorder.currentTime = 1
+        capture.addMark(.point(NormalizedPoint(x: 0.1, y: 0.1)), anchor: try #require(capture.makeAnchor(sourceTime: harness.playback.time)))
+        harness.recorder.currentTime = 4
+        capture.toggleRecording()
+        #expect(capture.phase == .paused)
+        #expect(capture.recordTitle == "Resume Recording")
+        #expect(capture.elapsed == 4)
+        await capture.waitForFinalization()
+        // Transcribed while paused, but nothing is saved until the review is finished.
+        #expect(harness.transcription.requestedAudio.count == 1)
+        #expect(capture.phase == .paused && capture.canFinish && capture.marks.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: harness.defaultSaveURL.path(percentEncoded: false)))
+
+        // Moving around while paused isn't part of the recording, and marks need a live take.
+        harness.move(toFrame: 300, at: 4)
+        harness.move(toFrame: 500, at: 4)
+        #expect(capture.makeAnchor(sourceTime: 0) == nil)
+
+        await capture.beginRecording()
+        #expect(capture.elapsed == 4)
+        harness.recorder.currentTime = 2
+        capture.addMark(.point(NormalizedPoint(x: 0.2, y: 0.2)), anchor: try #require(capture.makeAnchor(sourceTime: harness.playback.time)))
+        harness.move(toFrame: 600, at: 3)
+        harness.recorder.currentTime = 5
+        let audio = { harness.recorder.recordedFiles }
+        capture.finishReview()
+        await capture.waitForFinalization()
+
+        let export = try FeedbackExport.decoder().decode(FeedbackExport.self, from: harness.savedData())
+        #expect(export.recording.durationSeconds == 9)
+        #expect(export.transcript.map(\.audioStartSeconds) == [1, 5])
+        #expect(export.transcript.map { $0.words.map(\.audioStartSeconds) } == [[1, 1.5], [5, 5.5]])
+        #expect(export.transcript.map { $0.sourceSpans.map(\.start.frame) } == [[100], [500]])
+        #expect(export.marks.map(\.audioTimeSeconds) == [1, 6])
+        #expect(export.marks.map(\.source.frame) == [100, 500])
+        #expect(export.navigation.map(\.start.frame) == [100, 500, 600])
+        #expect(export.navigation.map(\.audioStartSeconds) == [0, 4, 7])
+        #expect(export.notes.contains { $0.contains("2 takes") })
+        #expect(capture.phase == .idle && capture.recordTitle == "Start Recording")
+        #expect(audio().count == 2)
+        #expect(audio().allSatisfy { !FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) })
+    }
+
+    @Test("Resuming before earlier takes are transcribed still exports them all")
+    func resumeWithoutWaiting() async throws {
+        let harness = CaptureHarness(segments: [TranscribedSegment(text: "Take.", start: 0, end: 1)])
+        for _ in 0..<3 {
+            await harness.capture.beginRecording()
+            harness.recorder.currentTime = 2
+            harness.capture.pause()
+        }
+        harness.capture.finishReview()
+        await harness.capture.waitForFinalization()
+        let export = try FeedbackExport.decoder().decode(FeedbackExport.self, from: harness.savedData())
+        #expect(export.transcript.map(\.audioStartSeconds) == [0, 2, 4])
+    }
+
+    @Test("A paused review can be discarded, and a denied resume keeps it")
+    func pausedReviewIsKeptOrDiscarded() async throws {
+        let harness = CaptureHarness(segments: [])
+        await harness.capture.beginRecording()
+        harness.recorder.currentTime = 2
+        harness.capture.pause()
+        harness.recorder.permissionGranted = false
+        await harness.capture.beginRecording()
+        #expect(harness.capture.phase == .paused)
+        #expect(harness.capture.takes.count == 1)
+        harness.capture.discard()
+        #expect(harness.capture.phase == .idle)
+        #expect(harness.capture.takes.isEmpty)
+        let audio = try #require(harness.recorder.recordedFiles.first)
         #expect(!FileManager.default.fileExists(atPath: audio.path(percentEncoded: false)))
     }
 
@@ -466,7 +558,7 @@ struct FeedbackCaptureTests {
         let harness = CaptureHarness(segments: [TranscribedSegment(text: "Late.", start: 0, end: 1)])
         await harness.capture.beginRecording()
         harness.recorder.currentTime = 1
-        harness.capture.stopRecording()
+        harness.capture.finishReview()
         #expect(harness.capture.phase == .finalizing)
         harness.capture.discard()
         await harness.capture.waitForFinalization()

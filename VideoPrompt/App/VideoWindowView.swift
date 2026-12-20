@@ -29,6 +29,7 @@ struct VideoDocumentView: View {
 
 struct VideoWindowView: View {
     @Bindable var model: VideoWindowModel
+    @State private var width: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,14 +41,25 @@ struct VideoWindowView: View {
             }
         }
         .frame(minWidth: 520, minHeight: 360)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                CaptureStatusView(capture: model.capture)
+            ToolbarSpacer(.flexible, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) {
+                RecordingStatus(session: model.capture, compact: width < 620)
+                    .accessibilityIdentifier("capture.status")
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .primaryAction) {
-                RecordButton(capture: model.capture)
+                RecordButton(session: model.capture)
+                    .accessibilityIdentifier("toolbar.record")
             }
+            .visibilityPriority(.high)
+            ToolbarItem(placement: .primaryAction) {
+                FinishReviewButton(session: model.capture)
+                    .help("Save all feedback next to the \(model.source.displayKind) (⇧⌘E)")
+                    .accessibilityIdentifier("toolbar.finish")
+            }
+            .visibilityPriority(.high)
         }
         .focusedSceneValue(\.videoWindow, model)
         .modifier(SaveConflictAlert(capture: model.capture))

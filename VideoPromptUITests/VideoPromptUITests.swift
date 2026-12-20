@@ -173,7 +173,7 @@ final class VideoPromptUITests: XCTestCase {
         app.typeKey(.leftArrow, modifierFlags: [])
         XCTAssertTrue(waitFor(frameReadout, labelContains: "2 of 60"))
 
-        // First recording: a click makes a point and a drag makes a rectangle. Stopping saves
+        // First recording: a click makes a point and a drag makes a rectangle. Finishing saves
         // next to the video without asking.
         let firstExport = workDirectory.appending(path: "Sample Clip Feedback.json")
         try recordAndSave(in: app, to: firstExport, marks: { surface in
@@ -641,7 +641,7 @@ final class VideoPromptUITests: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
     }
 
-    /// Records, stops, and waits for the file to appear next to the video. `choosing` answers
+    /// Records, pauses, resumes, finishes, and waits for the file to appear next to the video. `choosing` answers
     /// the alert shown when a feedback file with the same name exists.
     @MainActor
     private func recordAndSave(in app: XCUIApplication, to destination: URL, choosing answer: String? = nil, marks: (XCUIElement) -> Void) throws {
@@ -657,12 +657,20 @@ final class VideoPromptUITests: XCTestCase {
         marks(surface)
         attachScreenshot(app, name: "Recording with marks")
 
+        // Pause saves nothing. Resume and finish work like an image batch.
+        record.click()
+        XCTAssertTrue(waitFor(record, labelContains: "Resume Recording"))
+        XCTAssertTrue(waitFor(status, labelContains: "Paused"))
+        attachScreenshot(app, name: "Paused")
+        app.typeKey("r", modifierFlags: [.command, .shift])
+        XCTAssertTrue(waitFor(record, labelContains: "Pause Recording"))
+        XCTAssertTrue(app.buttons["toolbar.finish"].firstMatch.isHittable)
         app.menuBars.menuBarItems["Feedback"].click()
-        XCTAssertTrue(app.menuItems["Stop Recording"].waitForExistence(timeout: 2))
-        app.menuItems["Stop Recording"].click()
+        XCTAssertTrue(app.menuItems["Pause Recording"].waitForExistence(timeout: 2))
+        app.menuItems["Finish Review"].click()
 
         if answer == nil {
-            XCTAssertFalse(app.sheets.firstMatch.waitForExistence(timeout: 2), "Stopping doesn't show a Save panel")
+            XCTAssertFalse(app.sheets.firstMatch.waitForExistence(timeout: 2), "Finishing doesn't show a Save panel")
         }
         if let answer {
             XCTAssertFalse(app.sheets.textFields.firstMatch.exists, "The alert isn't a Save panel")

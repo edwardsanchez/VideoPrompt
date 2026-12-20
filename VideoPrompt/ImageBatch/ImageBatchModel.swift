@@ -4,7 +4,7 @@ import Observation
 /// One window, one review. The current microphone and the queue of completed takes
 /// are independent, so resuming never has to wait for speech recognition.
 @MainActor @Observable
-final class ImageBatchModel {
+final class ImageBatchModel: RecordingSession {
     let images: [BatchImage]
     private(set) var progress: BatchProgress
     private(set) var transcripts: [UUID: TranscriptionOutput]
@@ -46,9 +46,7 @@ final class ImageBatchModel {
     var isRecording: Bool { recorder != nil }
     var canRecord: Bool { !isRequestingPermission && !isFinishing && !closed }
     var canFinish: Bool { canRecord && transcriptionError == nil && saveError == nil }
-    var recordTitle: String {
-        isRecording ? "Pause Recording" : (progress.takes.isEmpty ? "Start Recording" : "Resume Recording")
-    }
+    var hasTakes: Bool { !progress.takes.isEmpty }
     var elapsed: Double { progress.takes.reduce(0) { $0 + ($1.duration ?? 0) } + (recorder?.currentTime ?? 0) }
     var microphoneLevel: Double { recorder?.level ?? 0 }
 

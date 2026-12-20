@@ -91,7 +91,7 @@ struct VideoWindowModelTests {
         recorder.currentTime = 2
         model.playback!.stepFrame(by: -30)
         recorder.currentTime = 3
-        model.capture.stopRecording()
+        model.capture.finishReview()
 
         let timeline = try #require(model.capture.pendingCapture?.timeline)
         let spans = timeline.spans(from: 0, to: 3)

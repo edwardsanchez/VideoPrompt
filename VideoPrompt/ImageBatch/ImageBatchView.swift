@@ -3,7 +3,6 @@ import SwiftUI
 
 struct ImageBatchView: View {
     @Bindable var model: ImageBatchModel
-    @Environment(\.colorScheme) private var colorScheme
     @State private var detailWidth: CGFloat = 0
 
     var body: some View {
@@ -40,34 +39,19 @@ struct ImageBatchView: View {
                 ToolbarSpacer(.flexible, placement: .primaryAction)
                 ToolbarItem(placement: .primaryAction) {
                     // Keep Finish Review visible when elapsed time reaches double-digit minutes.
-                    BatchStatus(model: model, compact: detailWidth < 550)
+                    RecordingStatus(session: model, compact: detailWidth < 550)
+                        .accessibilityIdentifier("batch.status")
                 }
                 .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        model.toggleRecording()
-                    } label: {
-                        Label(model.recordTitle, systemImage: model.isRecording ? "pause.circle.fill" : "record.circle")
-                            .background {
-                                if model.isRecording && colorScheme == .light {
-                                    Circle().fill(.black.opacity(0.65)).padding(0.5)
-                                }
-                            }
-                    }
-                    .foregroundStyle(model.isRecording ? Color.white : Color.red)
-                    .disabled(!model.canRecord)
-                    .help("\(model.recordTitle) (⇧⌘R)")
-                    .accessibilityIdentifier("batch.record")
+                    RecordButton(session: model)
+                        .accessibilityIdentifier("batch.record")
                 }
                 .visibilityPriority(.high)
                 ToolbarItem(placement: .primaryAction) {
-                    Button(action: model.finishReview) {
-                        Text("Finish Review")
-                            .padding(.horizontal, 8)
-                    }
-                    .disabled(!model.canFinish)
-                    .help("Export all approvals and feedback (⇧⌘E)")
-                    .accessibilityIdentifier("batch.finish")
+                    FinishReviewButton(session: model)
+                        .help("Export all approvals and feedback (⇧⌘E)")
+                        .accessibilityIdentifier("batch.finish")
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -169,34 +153,6 @@ private struct BatchThumbnail: View {
         .task(id: image.id) {
             thumbnail = try? await image.decode(maxPixels: 128)
         }
-    }
-}
-
-private struct BatchStatus: View {
-    let model: ImageBatchModel
-    let compact: Bool
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if model.isRecording {
-                Image(systemName: "mic.fill").foregroundStyle(.red)
-                if !compact { MicrophoneWaveform { model.microphoneLevel } }
-                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                    Text(Timecode.elapsedString(for: model.elapsed)).monospacedDigit()
-                }
-            } else if model.isRequestingPermission {
-                Text("Waiting for microphone…")
-            } else if model.isFinishing || model.isTranscribing {
-                ProgressView().controlSize(.small)
-                Text(model.isTranscribing ? "Transcribing…" : "Exporting…")
-            } else if !model.progress.takes.isEmpty {
-                Text("Paused \(Timecode.elapsedString(for: model.elapsed))")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("batch.status")
     }
 }
 

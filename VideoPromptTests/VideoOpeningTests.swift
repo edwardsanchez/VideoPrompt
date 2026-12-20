@@ -108,7 +108,7 @@ struct StillImageTests {
         model.commitMark(.rectangle(NormalizedRect(x: 0.4, y: 0.5, width: 0.2, height: 0.3)), anchor: rect)
         #expect(model.visibleMarks.count == 2)
         recorder.currentTime = 4
-        model.capture.stopRecording()
+        model.capture.finishReview()
         await model.capture.waitForFinalization()
         let saved = try #require(model.capture.lastSavedURL)
         #expect(saved.lastPathComponent == "Design Feedback.json")
