@@ -14,7 +14,10 @@ nonisolated struct BatchImage: Codable, Equatable, Sendable, Identifiable {
     var size: CGSize { CGSize(width: width, height: height) }
 
     init(url: URL) throws {
-        let source = try Self.source(at: url)
+        try self.init(url: url, source: Self.source(at: url))
+    }
+
+    private init(url: URL, source: CGImageSource) throws {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = properties[kCGImagePropertyPixelWidth] as? Int,
               let h = properties[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0 else {
@@ -35,19 +38,27 @@ nonisolated struct BatchImage: Codable, Equatable, Sendable, Identifiable {
         return source
     }
 
+    struct Preview: Sendable {
+        let bitmap: CGImage
+        let sourceSize: CGSize
+    }
+
     @concurrent
-    func decode(maxPixels: Int) async throws -> CGImage {
+    func decode(maxPixels: Int) async throws -> Preview {
         try Task.checkCancellation()
         let source = try Self.source(at: url)
+        // A file can be replaced at the same URL. Read the oriented size and pixels
+        // from one source, even when the preview itself is downsampled.
+        let current = try Self(url: url, source: source)
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: min(maxPixels, max(width, height)),
+            kCGImageSourceThumbnailMaxPixelSize: min(maxPixels, max(current.width, current.height)),
             kCGImageSourceShouldCacheImmediately: true,
         ] as CFDictionary) else {
             throw VideoOpenError.unreadable(fileName: name)
         }
         try Task.checkCancellation()
-        return image
+        return Preview(bitmap: image, sourceSize: current.size)
     }
 }

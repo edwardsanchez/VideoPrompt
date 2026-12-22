@@ -151,7 +151,7 @@ private struct BatchThumbnail: View {
         .clipShape(.rect(cornerRadius: 4))
         .accessibilityHidden(true)
         .task(id: image.id) {
-            thumbnail = try? await image.decode(maxPixels: 128)
+            thumbnail = try? await image.decode(maxPixels: 128).bitmap
         }
     }
 }

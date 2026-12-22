@@ -1,14 +1,18 @@
+import AppKit
 import Foundation
 import ImageIO
+import SwiftUI
 import Testing
 import UniformTypeIdentifiers
 @testable import VideoPrompt
 
 @MainActor
 struct ImageBatchTests {
-    private func makeImage(_ url: URL, type: UTType = .png, orientation: Int = 1) throws {
-        let context = try #require(CGContext(data: nil, width: 120, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+    private func makeImage(_ url: URL, type: UTType = .png, orientation: Int = 1, width: Int = 120, height: Int = 80) throws {
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(dest, try #require(context.makeImage()), [kCGImagePropertyOrientation: orientation] as CFDictionary)
         #expect(CGImageDestinationFinalize(dest))
@@ -56,13 +60,67 @@ struct ImageBatchTests {
         #expect(snapshot.images.map(\.name) == ["First design.png", "Rotation.jpg"])
         #expect(snapshot.images.map(\.size) == [CGSize(width: 120, height: 80), CGSize(width: 80, height: 120)])
         let thumbnail = try await snapshot.images[1].decode(maxPixels: 60)
-        #expect(thumbnail.width == 40 && thumbnail.height == 60)
+        #expect(thumbnail.bitmap.width == 40 && thumbnail.bitmap.height == 60)
+        #expect(thumbnail.sourceSize == CGSize(width: 80, height: 120))
         let detail = try await snapshot.images[1].decode(maxPixels: 8192)
-        #expect(detail.width == 80 && detail.height == 120)
+        #expect(detail.bitmap.width == 80 && detail.bitmap.height == 120)
         let broken = try media.garbageFile()
         await #expect(throws: VideoOpenError.self) { try await BatchStore.create(urls: [broken], in: media.directory) }
         await #expect(throws: CocoaError.self) { try await BatchStore.create(urls: [], in: media.directory) }
         await #expect(throws: CocoaError.self) { try await BatchStore.open(doc, in: media.directory.appending(path: "elsewhere")) }
+    }
+
+    @Test func replacedImageUsesCurrentAspectRatioAndExportDimensions() async throws {
+        let media = try TestMedia()
+        let doc = try await document(in: media.directory)
+        let original = try Data(contentsOf: doc)
+        let snapshot = try await BatchStore.open(doc, in: media.directory)
+        let url = snapshot.images[0].url
+        try makeImage(url, width: 100, height: 400)
+        let replacement = try Data(contentsOf: url)
+        let image = try await snapshot.images[0].decode(maxPixels: 8192)
+        #expect(image.bitmap.width == 100 && image.bitmap.height == 400)
+        let thumbnail = try await snapshot.images[0].decode(maxPixels: 128)
+        #expect(thumbnail.bitmap.width == 32 && thumbnail.bitmap.height == 128)
+        #expect(thumbnail.sourceSize == CGSize(width: 100, height: 400))
+
+        var reopened = try await BatchStore.open(doc, in: media.directory)
+        let mark = Mark(shape: .point(.init(x: 0.75, y: 0.5)), anchor: .init(recordingTime: 0, sourceTime: 0))
+        reopened.progress.takes = [.init(id: UUID(), startedAt: .now, visits: [.init(image: 0, time: 0)],
+                                         marks: [.init(image: 0, mark: mark)], duration: 1)]
+        let model = window(reopened, mic: ManualClockRecorder(), factory: StubTranscription(.failure(StubTranscriptionError())))
+        defer { model.close() }
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 240)
+        let host = NSHostingView(rootView: BatchStage(model: model, index: 0).frame(width: 400, height: 240))
+        let offscreen = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        offscreen.contentView = host
+        defer { offscreen.contentView = nil }
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        func pixel(_ x: Int) -> NSColor? {
+            bitmap.colorAt(x: x * bitmap.pixelsWide / 400, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+        }
+        try #require(await waitUntil {
+            host.layoutSubtreeIfNeeded()
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            guard let left = pixel(180), let point = pixel(215) else { return false }
+            // The saved mark is three quarters across the 60-point-wide image.
+            return left.redComponent > 0.9 && point.redComponent > 0.9 && point.greenComponent < 0.4
+        })
+        // A 1:4 image fits into 60 × 240 points, centered at x = 200.
+        #expect(try #require(pixel(168)).redComponent < 0.1)
+        #expect(try #require(pixel(172)).redComponent > 0.9)
+        #expect(try #require(pixel(228)).redComponent > 0.9)
+        #expect(try #require(pixel(232)).redComponent < 0.1)
+
+        let folder = try await BatchExport.write(snapshot, in: media.directory)
+        let feedback = try FeedbackExport.decoder().decode(FeedbackExport.self, from: Data(
+            contentsOf: folder.appending(component: "001 First design Feedback.json")))
+        #expect(feedback.source.width == 100 && feedback.source.height == 400)
+        struct Review: Decodable { let images: [FeedbackExport] }
+        let review = try FeedbackExport.decoder().decode(Review.self, from: Data(contentsOf: folder.appending(path: "Review.json")))
+        #expect(review.images.first?.source == feedback.source)
+        #expect(try Data(contentsOf: url) == replacement)
+        #expect(try Data(contentsOf: doc) == original)
     }
 
     @Test func approvalsAdvanceRevokeStayInBoundsAndSurviveClosingWithoutSpeech() async throws {

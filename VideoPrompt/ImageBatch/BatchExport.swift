@@ -48,7 +48,10 @@ nonisolated struct BatchExport: Encodable, Sendable {
             transcriber: Set(recordings.map(\.transcriber)).count == 1 ? recordings.first?.transcriber : nil
         )
         let generator = FeedbackExportBuilder.defaultGenerator
-        var items = snapshot.images.enumerated().map { index, image in
+        var items = try snapshot.images.enumerated().map { index, saved in
+            try Task.checkCancellation()
+            // Refresh even unvisited images. Keep feedback exportable if the original is offline.
+            let image = autoreleasepool { (try? BatchImage(url: saved.url)) ?? saved }
             let source = FeedbackExport.Source(
                 mediaType: "image", fileName: image.name, path: image.url.path(percentEncoded: false),
                 durationSeconds: 0, duration: Self.position.timestamp, frameCount: 1, width: image.width, height: image.height

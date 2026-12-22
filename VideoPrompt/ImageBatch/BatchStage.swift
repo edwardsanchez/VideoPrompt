@@ -3,16 +3,18 @@ import SwiftUI
 struct BatchStage: View {
     let model: ImageBatchModel
     let index: Int
-    @State private var bitmap: CGImage?
+    @State private var preview: BatchImage.Preview?
     @State private var failure: String?
 
     var body: some View {
         let image = model.images[index]
         ZStack {
-            if let bitmap {
+            if let preview {
                 ZoomableImage(
-                    bitmap: bitmap,
-                    model: BatchAnnotationTarget(model: model, index: index, takeID: model.progress.takes.last?.id),
+                    bitmap: preview.bitmap,
+                    model: BatchAnnotationTarget(
+                        model: model, index: index, takeID: model.progress.takes.last?.id, imageSize: preview.sourceSize
+                    ),
                     isBatch: true
                 )
             } else if let failure {
@@ -34,7 +36,7 @@ struct BatchStage: View {
         }
         .task(id: image.id) {
             do {
-                bitmap = try await image.decode(maxPixels: 8192)
+                preview = try await image.decode(maxPixels: 8192)
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }
@@ -47,8 +49,8 @@ private struct BatchAnnotationTarget: AnnotationTarget {
     let model: ImageBatchModel
     let index: Int
     let takeID: UUID?
+    let imageSize: CGSize
 
-    var imageSize: CGSize { model.images[index].size }
     var isStillImage: Bool { true }
     var canAnnotate: Bool { model.isRecording && model.index == index }
     var currentFrameKey: Int { index }
