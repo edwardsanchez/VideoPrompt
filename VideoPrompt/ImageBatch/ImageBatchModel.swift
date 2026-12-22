@@ -121,6 +121,11 @@ final class ImageBatchModel: RecordingSession {
         guard !closed, !Task.isCancelled else { return }
         do {
             guard granted else { throw AudioRecordingError.permissionDenied }
+            microphone.onInterruption = { [weak self] error in
+                guard let self, isRecording else { return }
+                pause()
+                recordingError = [error.errorDescription, error.recoverySuggestion].compactMap { $0 }.joined(separator: " ")
+            }
             try microphone.start()
             recorder = microphone
             exportedFolder = nil
@@ -144,6 +149,9 @@ final class ImageBatchModel: RecordingSession {
             processPendingTakes()
             return true
         } catch {
+            self.recorder = nil
+            progress.takes.removeLast()
+            autosave()
             recordingError = error.localizedDescription
             return false
         }

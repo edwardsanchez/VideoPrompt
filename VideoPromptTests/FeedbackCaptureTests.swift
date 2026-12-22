@@ -8,6 +8,7 @@ import Testing
 /// A recorder whose clock the test controls. Stopping writes a tiny placeholder file.
 @MainActor
 final class ManualClockRecorder: AudioRecording {
+    var onInterruption: ((AudioRecordingError) -> Void)?
     var destination: URL?
     var permissionGranted = true
     var currentTime: Double = 0

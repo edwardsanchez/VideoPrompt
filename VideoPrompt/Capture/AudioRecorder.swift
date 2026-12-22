@@ -1,15 +1,20 @@
 import AVFAudio
 import Foundation
+import Observation
 import os
 
 nonisolated enum AudioRecordingError: LocalizedError, Equatable {
     case permissionDenied
+    case inputUnavailable
     case couldNotStart
+    case couldNotSave
     case notRecording
 
     var errorDescription: String? {
         switch self {
         case .permissionDenied: "VideoPrompt doesn’t have access to the microphone."
+        case .inputUnavailable: "The selected microphone is unavailable."
+        case .couldNotSave: "The recording couldn’t be saved."
         case .couldNotStart: "The microphone couldn’t start recording."
         case .notRecording: "No recording is in progress."
         }
@@ -18,6 +23,8 @@ nonisolated enum AudioRecordingError: LocalizedError, Equatable {
     var recoverySuggestion: String? {
         switch self {
         case .permissionDenied: "Allow VideoPrompt in System Settings › Privacy & Security › Microphone, then try again."
+        case .inputUnavailable: "Reconnect it or choose another microphone in VideoPrompt Settings."
+        case .couldNotSave: "Check the available disk space and try again."
         case .couldNotStart: "Check that a microphone is connected and not in use by another app."
         case .notRecording: nil
         }
@@ -27,6 +34,7 @@ nonisolated enum AudioRecordingError: LocalizedError, Equatable {
 /// Records the microphone to a file. The recording's own clock is the feedback timeline's clock.
 @MainActor
 protocol AudioRecording: AnyObject {
+    var onInterruption: ((AudioRecordingError) -> Void)? { get set }
     /// Asks for microphone access if needed. Returns whether recording is allowed.
     func requestPermission() async -> Bool
     func start() throws(AudioRecordingError)
@@ -39,25 +47,22 @@ protocol AudioRecording: AnyObject {
     func cancel()
 }
 
-/// Microphone capture with `AVAudioRecorder`: 16 kHz mono 16-bit WAV.
+/// Records 16 kHz mono 16-bit WAV, following the selected input for the entire take.
 final class MicrophoneRecorder: AudioRecording {
     private let destination: URL?
-    private var recorder: AVAudioRecorder?
-    private var fileURL: URL?
+    var onInterruption: ((AudioRecordingError) -> Void)?
+    private let microphones: MicrophoneSettings
+    private var file: MicrophoneFile?
+    private var input: MicrophoneInput?
+    private var monitor: Task<Void, Never>?
     private static let logger = Logger(subsystem: "app.amorfati.VideoPrompt", category: "Recording")
 
-    init(destination: URL? = nil) {
+    init(destination: URL? = nil, microphones: MicrophoneSettings) {
+        self.microphones = microphones
         self.destination = destination
     }
 
-    static let settings: [String: Any] = [
-        AVFormatIDKey: kAudioFormatLinearPCM,
-        AVSampleRateKey: 16_000,
-        AVNumberOfChannelsKey: 1,
-        AVLinearPCMBitDepthKey: 16,
-        AVLinearPCMIsFloatKey: false,
-        AVLinearPCMIsBigEndianKey: false,
-    ]
+    isolated deinit { cancel() }
 
     func requestPermission() async -> Bool {
         switch AVAudioApplication.shared.recordPermission {
@@ -68,15 +73,29 @@ final class MicrophoneRecorder: AudioRecording {
     }
 
     func start() throws(AudioRecordingError) {
+        microphones.refresh()
+        guard let device = microphones.resolved else { throw .inputUnavailable }
         let url = destination ?? CaptureStorage.newAudioURL()
         do {
-            let recorder = try AVAudioRecorder(url: url, settings: Self.settings)
-            recorder.isMeteringEnabled = true
-            guard recorder.prepareToRecord(), recorder.record() else {
-                throw AudioRecordingError.couldNotStart
+            let file = try MicrophoneFile(url: url)
+            try connect(device, to: file)
+            self.file = file
+            monitor = Task { [weak self, microphones] in
+                for await device in Observations({ microphones.resolved }) {
+                    guard let self, !Task.isCancelled, self.file === file else { return }
+                    guard let device else {
+                        self.onInterruption?(.inputUnavailable)
+                        return
+                    }
+                    guard device != self.input?.device else { continue }
+                    do {
+                        try self.connect(device, to: file)
+                    } catch {
+                        self.onInterruption?(.couldNotStart)
+                        return
+                    }
+                }
             }
-            self.recorder = recorder
-            fileURL = url
         } catch {
             Self.logger.error("Recorder failed to start: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
             try? FileManager.default.removeItem(at: url)
@@ -84,13 +103,16 @@ final class MicrophoneRecorder: AudioRecording {
         }
     }
 
-    var currentTime: Double { recorder?.currentTime ?? 0 }
-
-    var level: Double {
-        guard let recorder else { return 0 }
-        recorder.updateMeters()
-        return Self.level(decibels: Double(recorder.averagePower(forChannel: 0)))
+    private func connect(_ device: Microphone, to file: MicrophoneFile) throws {
+        input = nil
+        let next = try MicrophoneInput(device: device, file: file)
+        try next.start()
+        input = next
     }
+
+    var activeDeviceUID: String? { input?.deviceUID }
+    var currentTime: Double { file?.duration ?? 0 }
+    var level: Double { file?.level ?? 0 }
 
     /// Maps average power to 0...1: −50 dB and below is silence, −5 dB and above is full.
     nonisolated static func level(decibels: Double) -> Double {
@@ -99,20 +121,27 @@ final class MicrophoneRecorder: AudioRecording {
     }
 
     func stop() throws(AudioRecordingError) -> RecordedAudio {
-        guard let recorder, let fileURL else { throw .notRecording }
-        let elapsed = recorder.currentTime
-        recorder.stop()
-        self.recorder = nil
-        self.fileURL = nil
-        let duration = (try? AVAudioFile(forReading: fileURL)).map { Double($0.length) / $0.fileFormat.sampleRate } ?? elapsed
-        return RecordedAudio(url: fileURL, duration: duration)
+        guard let file else { throw .notRecording }
+        finish()
+        guard !file.failed, file.duration > 0 else {
+            try? FileManager.default.removeItem(at: file.url)
+            throw .couldNotSave
+        }
+        return RecordedAudio(url: file.url, duration: file.duration)
+    }
+
+    private func finish() {
+        monitor?.cancel()
+        monitor = nil
+        input = nil
+        file?.close()
+        file = nil
     }
 
     func cancel() {
-        recorder?.stop()
-        recorder?.deleteRecording()
-        recorder = nil
-        fileURL = nil
+        guard let file else { return }
+        finish()
+        try? FileManager.default.removeItem(at: file.url)
     }
 }
 

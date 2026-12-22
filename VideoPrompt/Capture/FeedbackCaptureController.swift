@@ -86,6 +86,11 @@ final class FeedbackCaptureController: RecordingSession {
         self.frameIndex = frameIndex
         self.playbackSnapshot = playbackSnapshot
         self.now = now
+        recorder.onInterruption = { [weak self] error in
+            guard let self, isRecording else { return }
+            pause()
+            alert = Alert(title: error.errorDescription ?? "", message: error.recoverySuggestion ?? "")
+        }
     }
 
     isolated deinit {

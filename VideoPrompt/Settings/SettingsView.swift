@@ -1,8 +1,8 @@
 import Observation
 import SwiftUI
 
-/// The app's Settings window: the speech engine and the vocabulary used to fix misheard words.
 struct SettingsView: View {
+    @Bindable private var microphones: MicrophoneSettings
     @AppStorage private var provider: TranscriptionProvider
     @State private var apiKey: APIKeySettings
     @State private var vocabulary: VocabularySettings
@@ -10,9 +10,11 @@ struct SettingsView: View {
 
     init(
         defaults: UserDefaults = AppDependencies.settingsDefaults,
+        microphones: MicrophoneSettings = AppDependencies.microphones,
         storage: VocabularyStorage = AppDependencies.vocabularyStorage,
         keychain: KeychainStore = AppDependencies.keychain
     ) {
+        self.microphones = microphones
         _provider = AppStorage(wrappedValue: .appleSpeech, TranscriptionProvider.defaultsKey, store: defaults)
         _apiKey = State(initialValue: APIKeySettings(keychain: keychain))
         _vocabulary = State(initialValue: VocabularySettings(storage: storage))
@@ -20,6 +22,26 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Recording") {
+                Picker("Microphone", selection: $microphones.selection) {
+                    Text(systemInputTitle).tag(nil as String?)
+                    Divider()
+                    ForEach(microphones.inputs.devices) { input in
+                        Text(input.name).tag(input.id)
+                    }
+                    if let id = microphones.selection, microphones.resolved == nil {
+                        Text("Unavailable Microphone").tag(id)
+                    }
+                }
+                .accessibilityIdentifier("settings.microphone")
+                if microphones.resolved == nil {
+                    Text("Connect a microphone or choose another input to record.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .onAppear { microphones.refresh() }
+
             Section {
                 Picker("Engine", selection: $provider) {
                     ForEach(TranscriptionProvider.allCases) { provider in
@@ -74,6 +96,12 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 520, height: 500)
         .task { apiKey.load() }
+    }
+
+    private var systemInputTitle: String {
+        let inputs = microphones.inputs
+        let name = inputs.devices.first { $0.id == inputs.defaultID }?.name
+        return "System Default (\(name ?? "No Input"))"
     }
 
     private var providerNote: String {
@@ -291,6 +319,7 @@ final class VocabularySettings {
     let suite = "app.amorfati.VideoPrompt.preview"
     SettingsView(
         defaults: UserDefaults(suiteName: suite) ?? .standard,
+        microphones: MicrophoneSettings(defaults: UserDefaults(suiteName: suite) ?? .standard, readInputs: { .init() }),
         storage: VocabularyStorage(suiteName: suite),
         keychain: KeychainStore(service: suite)
     )

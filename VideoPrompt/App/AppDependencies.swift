@@ -69,11 +69,13 @@ enum AppDependencies {
         return URL.applicationSupportDirectory.appending(path: "VideoPrompt/Image Batches", directoryHint: .isDirectory)
     }
 
+    static let microphones = MicrophoneSettings(defaults: settingsDefaults)
+
     static func makeRecorder(destination: URL? = nil) -> any AudioRecording {
         #if DEBUG
         if isUITesting { return FixtureAudioRecorder(destination: destination) }
         #endif
-        return MicrophoneRecorder(destination: destination)
+        return MicrophoneRecorder(destination: destination, microphones: microphones)
     }
 
     static func makeTranscriptionFactory() -> any TranscriptionServiceFactory {
@@ -87,6 +89,7 @@ enum AppDependencies {
 #if DEBUG
 /// Records silence on a wall clock instead of the microphone, so UI tests never need mic access.
 final class FixtureAudioRecorder: AudioRecording {
+    var onInterruption: ((AudioRecordingError) -> Void)?
     private let destination: URL?
     private var startedAt: ContinuousClock.Instant?
 
@@ -124,7 +127,7 @@ final class FixtureAudioRecorder: AudioRecording {
         else { throw .couldNotStart }
         buffer.frameLength = buffer.frameCapacity
         do {
-            let file = try AVAudioFile(forWriting: url, settings: MicrophoneRecorder.settings, commonFormat: .pcmFormatInt16, interleaved: true)
+            let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true)
             try file.write(from: buffer)
         } catch {
             throw .couldNotStart

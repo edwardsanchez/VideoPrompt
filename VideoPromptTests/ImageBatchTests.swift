@@ -178,6 +178,21 @@ struct ImageBatchTests {
 }
 
 extension ImageBatchTests {
+    @Test func microphoneInterruptionPreservesBatchTake() async throws {
+        let media = try TestMedia()
+        let doc = try await document(in: media.directory)
+        let snapshot = try await BatchStore.open(doc, in: media.directory)
+        let mic = ManualClockRecorder()
+        let model = window(snapshot, mic: mic, factory: StubTranscription(.failure(StubTranscriptionError())))
+        await model.beginRecording()
+        mic.currentTime = 2
+        mic.onInterruption?(.inputUnavailable)
+        #expect(!model.isRecording && model.canRecord)
+        #expect(model.recordingError?.contains("microphone") == true)
+        #expect(model.progress.takes.first?.duration == 2)
+        model.close()
+    }
+
     @Test func deniedMicrophoneDoesNotLoseSelectionOrApprovals() async throws {
         let media = try TestMedia()
         let doc = try await document(in: media.directory)

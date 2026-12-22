@@ -161,6 +161,14 @@ goes to the image at its midpoint with a note to verify the assignment.
 The Playback and Feedback menus follow the front window. In a batch, Feedback lists
 the review shortcuts instead.
 
+## Microphone
+
+**VideoPrompt › Settings… › Microphone** starts on **System Default** and shows
+the current macOS input. Changing the Mac’s input switches the microphone during a
+recording too. Choose a specific microphone to keep using it across reviews. If it
+disconnects, recording pauses until you reconnect it or choose another input and
+resume. Video playback always uses the system output.
+
 ## Transcription and vocabulary
 
 Choose the engine in **VideoPrompt › Settings…** (⌘,):
@@ -325,7 +333,7 @@ The code is grouped by feature under `VideoPrompt/`:
 | `Capture` | Microphone recording and the recording lifecycle |
 | `Transcription` | Apple Speech and ElevenLabs transcription, and vocabulary correction |
 | `Export` | The JSON schema, builder, and file writer |
-| `Settings` | The speech engine, the ElevenLabs key, and the vocabulary list |
+| `Settings` | The microphone, speech engine, the ElevenLabs key, and the vocabulary list |
 
 The app is written in Swift 6 with strict concurrency. It uses SwiftUI, AVFoundation, and
 the Speech framework. [`AGENTS.md`](AGENTS.md) describes the project's conventions for
@@ -346,6 +354,10 @@ xcodebuild test -project VideoPrompt.xcodeproj -scheme VideoPrompt \
   replace an existing file. They also
   add and remove vocabulary rows and choose ElevenLabs in Settings, using a separate store
   and Keychain item from your real ones.
+- **Microphone tests.** Set `TEST_RUNNER_VIDEOPROMPT_RENDER_SETTINGS=1` to check
+  the rendered picker offscreen. With microphone access already granted and an external
+  mic set as the system input, `TEST_RUNNER_VIDEOPROMPT_LIVE_MIC=1` briefly records
+  from that mic and the built-in mic, then deletes the test recording.
 - **Live speech test.** One test runs the real on-device recognizer on synthesized speech.
   It runs only when the speech model is installed, or when
   `TEST_RUNNER_VIDEOPROMPT_LIVE_SPEECH=1` is set.
