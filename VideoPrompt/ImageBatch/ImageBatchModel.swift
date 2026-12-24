@@ -43,6 +43,7 @@ final class ImageBatchModel: RecordingSession {
     var index: Int { progress.selection }
     var selectedImage: BatchImage { images[index] }
     var isApproved: Bool { progress.approved.contains(index) }
+    var isExcluded: Bool { progress.excluded.contains(index) }
     var isRecording: Bool { recorder != nil }
     var canRecord: Bool { !isRequestingPermission && !isFinishing && !closed }
     var canFinish: Bool { canRecord && transcriptionError == nil && saveError == nil }
@@ -65,14 +66,18 @@ final class ImageBatchModel: RecordingSession {
         autosave()
     }
 
-    func toggleApproval() {
+    func toggleApproval() { toggleDecision(\.approved) }
+    func toggleExclusion() { toggleDecision(\.excluded) }
+
+    private func toggleDecision(_ decision: WritableKeyPath<BatchProgress, Set<Int>>) {
         guard !closed, !isFinishing else { return }
         exportedFolder = nil
         let current = index
-        if isApproved {
-            progress.approved.remove(current)
-        } else {
-            progress.approved.insert(current)
+        let revoke = progress[keyPath: decision].contains(current)
+        progress.approved.remove(current)
+        progress.excluded.remove(current)
+        if !revoke {
+            progress[keyPath: decision].insert(current)
             if images.indices.contains(current + 1) {
                 select(current + 1)
                 return

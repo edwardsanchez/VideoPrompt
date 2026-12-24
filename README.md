@@ -27,7 +27,7 @@ The point is to give an agent the same context a person sitting beside you would
 - **Still images.** PNG, JPG, and JPEG open in the same window without playback controls.
   Record and annotate the image exactly as you would a paused video.
 - **Image batches.** Review many PNG and JPEG files in one window. Keep talking while
-  you move between images, approve with A, and resume an autosaved review later.
+  you move between images, approve with A, exclude with X, and resume an autosaved review later.
 - **Frame-accurate playback.** Play, pause, scrub, and step frame by frame. Frame numbers
   and counts come from the media's own timestamps, so variable-frame-rate clips stay
   accurate.
@@ -123,7 +123,9 @@ Single images and selections that include videos open as individual documents.
 
 - Choose a thumbnail or press ↑ or ↓ to change images. Press **A** or click the toolbar
   checkmark to approve the selected image and advance. Approved images have a green
-  checkmark. Use the same control to revoke approval without advancing.
+  checkmark. Press **X** or click the circled X to exclude an image from the library
+  and advance. Excluded images have a red X. Each decision replaces the other.
+  Repeat the same action to clear it without advancing. Source files stay intact.
 - Press **⇧⌘R** to record, pause, or resume. Click and drag as usual while recording.
   You can keep talking as you change images. Each pause sends just the audio since
   you started or last resumed to the selected transcription engine. You can resume
@@ -138,8 +140,8 @@ Single images and selections that include videos open as individual documents.
 
 **Review.json** contains recording metadata and an ordered `images` array. Each entry
 also has its own numbered JSON file for handing off just that image. These files
-use the still-image format below, plus `feedbackFile` and `approved`. Only an explicit
-approval sets `approved` to true. Keep the originals at their recorded paths.
+use the still-image format below, plus `feedbackFile`, `approved` and `excluded`. The two decisions are
+mutually exclusive and take precedence over earlier feedback. Keep the originals at their recorded paths.
 
 Audio times run across all takes, excluding pauses. Each image's `navigation` lists
 the times it was selected. Words go to the image selected at each word's midpoint.

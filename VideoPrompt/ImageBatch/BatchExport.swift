@@ -1,7 +1,7 @@
 import Foundation
 
 /// Review.json includes the whole review. Each individual file is also readable as a
-/// normal still-image FeedbackExport, with the approval decision alongside it.
+/// normal still-image FeedbackExport, with the review decision alongside it.
 nonisolated struct BatchExport: Encodable, Sendable {
     let schemaVersion = 1
     let exportedAt: Date
@@ -11,15 +11,17 @@ nonisolated struct BatchExport: Encodable, Sendable {
     struct Item: Encodable, Sendable {
         let feedbackFile: String
         let approved: Bool
+        let excluded: Bool
         var feedback: FeedbackExport
 
-        private enum Keys: CodingKey { case feedbackFile, approved }
+        private enum Keys: CodingKey { case feedbackFile, approved, excluded }
 
         func encode(to encoder: Encoder) throws {
             try feedback.encode(to: encoder)
             var fields = encoder.container(keyedBy: Keys.self)
             try fields.encode(feedbackFile, forKey: .feedbackFile)
             try fields.encode(approved, forKey: .approved)
+            try fields.encode(excluded, forKey: .excluded)
         }
     }
 
@@ -60,10 +62,11 @@ nonisolated struct BatchExport: Encodable, Sendable {
             return Item(
                 feedbackFile: String(format: "%03d", index + 1) + " \(name) Feedback.json",
                 approved: snapshot.progress.approved.contains(index),
+                excluded: snapshot.progress.excluded.contains(index),
                 feedback: FeedbackExport(
                     schemaVersion: FeedbackExport.currentSchemaVersion, generator: generator, exportedAt: exportedAt,
                     notes: [
-                        "Only an explicit approval sets approved to true. An unapproved image may still be unreviewed.",
+                        "Excluded images should be left out of the library. Exclusion and approval override earlier feedback.",
                         "Audio time runs across the batch, excluding pauses. Navigation lists visits to this image.",
                         "Each word belongs to the image selected at its midpoint. Marks use the image at mouse-down.",
                         "Marks use coordinates from 0 to 1 relative to the oriented image, starting at top left."

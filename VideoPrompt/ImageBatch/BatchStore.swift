@@ -7,6 +7,18 @@ nonisolated struct BatchProgress: Codable, Equatable, Sendable {
     var approved: Set<Int> = []
     var takes: [Take] = []
 
+    var excluded: Set<Int> = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        selection = try fields.decode(Int.self, forKey: .selection)
+        approved = try fields.decode(Set<Int>.self, forKey: .approved)
+        excluded = try fields.decodeIfPresent(Set<Int>.self, forKey: .excluded) ?? []
+        takes = try fields.decode([Take].self, forKey: .takes)
+    }
+
     struct Take: Codable, Equatable, Sendable, Identifiable {
         let id: UUID
         let startedAt: Date
@@ -82,6 +94,7 @@ nonisolated struct BatchStore: Sendable {
             progress = try decoder.decode(BatchProgress.self, from: Data(contentsOf: store.progressURL))
         }
         guard images.indices.contains(progress.selection), progress.approved.isSubset(of: images.indices),
+              progress.excluded.isSubset(of: images.indices), progress.excluded.isDisjoint(with: progress.approved),
               images.allSatisfy({ $0.url.isFileURL && $0.width > 0 && $0.height > 0 }),
               Set(progress.takes.map(\.id)).count == progress.takes.count,
               progress.takes.allSatisfy({ take in

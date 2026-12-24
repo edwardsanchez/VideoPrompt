@@ -50,9 +50,23 @@ struct ImageBatchView: View {
                 .visibilityPriority(.high)
                 ToolbarItem(placement: .primaryAction) {
                     FinishReviewButton(session: model)
-                        .help("Export all approvals and feedback (⇧⌘E)")
+                        .help("Export all decisions and feedback (⇧⌘E)")
                         .accessibilityIdentifier("batch.finish")
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: model.toggleExclusion) {
+                        if model.isExcluded {
+                            Label("Undo Exclusion", systemImage: "xmark.circle.fill")
+                                .foregroundStyle(.red)
+                        } else {
+                            Label("Exclude Image", systemImage: "xmark.circle")
+                        }
+                    }
+                    .help(model.isExcluded ? "Undo exclusion (X)" : "Exclude from library and advance (X)")
+                    .accessibilityIdentifier("batch.exclude")
+                    .disabled(model.isFinishing)
+                }
+                .visibilityPriority(.high)
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         model.toggleApproval()
@@ -97,7 +111,12 @@ private struct BatchSidebar: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 0)
-                        if model.progress.approved.contains(index) {
+                        if model.progress.excluded.contains(index) {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.red)
+                                .accessibilityLabel("Excluded")
+                                .accessibilityIdentifier("batch.excluded.\(index)")
+                        } else if model.progress.approved.contains(index) {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundStyle(.green)
                                 .accessibilityLabel("Approved")
@@ -107,7 +126,7 @@ private struct BatchSidebar: View {
                     .padding(.vertical, 4)
                     .help(image.url.path(percentEncoded: false))
                     .tag(index)
-                    // A belongs to Approve Image even when the sidebar has keyboard focus.
+                    // Reserve A and X for decisions even when the sidebar has keyboard focus.
                     .typeSelectEquivalent("")
                     .accessibilityIdentifier("batch.row.\(index)")
                 }
@@ -119,7 +138,7 @@ private struct BatchSidebar: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Text("\(model.progress.approved.count) of \(model.images.count) approved")
+            Text("\(model.progress.approved.count) of \(model.images.count) approved · \(model.progress.excluded.count) excluded")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()

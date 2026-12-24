@@ -461,6 +461,24 @@ final class VideoPromptUITests: XCTestCase {
     }
 
     @MainActor
+    func testBatchExclusion() async throws {
+        let app = try await openSavedBatch(["One.png", "Two.png", "Xray.png"])
+        let exclude = app.buttons["batch.exclude"].firstMatch
+        let count = app.staticTexts["batch.count"].firstMatch
+        let filename = app.staticTexts["batch.filename"].firstMatch
+        app.staticTexts["batch.row.0"].firstMatch.click()
+        app.typeKey("x", modifierFlags: [])
+        XCTAssertTrue(waitFor(filename, labelContains: "Two.png"))
+        XCTAssertTrue(waitFor(count, labelContains: "1 excluded"))
+        app.typeKey(.upArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor(exclude, labelContains: "Undo Exclusion"))
+        attachScreenshot(app, name: "Batch excluded")
+        exclude.click()
+        XCTAssertTrue(waitFor(count, labelContains: "0 excluded"))
+        XCTAssertTrue(waitFor(filename, labelContains: "One.png"))
+    }
+
+    @MainActor
     func testApprovalShortcutWithSidebarFocus() async throws {
         let names = ["Acorn.png", "Arrow.jpg", "Boat.png", "Cloud.png", "Door.png"]
         let app = try await openSavedBatch(names)
