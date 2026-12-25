@@ -99,7 +99,10 @@ struct NotesSidebar: View {
                 }
             }
             .padding(.top, 4)
-            NoteField(text: Binding(get: { mark.note }, set: { model.setNote($0, forMark: mark.id) }), prompt: "Add a note…")
+            // Read the live note. The editor checks it right after each key, before this row updates,
+            // and would put back an older copy and move the cursor to the end.
+            NoteField(text: Binding(get: { model.note(forMark: mark.id) }, set: { model.setNote($0, forMark: mark.id) }),
+                      prompt: "Add a note…")
                 .focused($focus, equals: .mark(mark.id))
                 .accessibilityLabel("Note for mark \(mark.number)")
                 .accessibilityIdentifier("notes.mark.\(mark.number)")
