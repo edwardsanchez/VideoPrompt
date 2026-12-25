@@ -33,6 +33,9 @@ struct GestureGuideView: View {
                 )
             }
 
+            Text("On an image, you can also click or drag without recording and type a note instead. Notes are saved as you go.")
+                .fixedSize(horizontal: false, vertical: true)
+
             Text("Each mark sticks to the frame on screen when you start the gesture. For videos, play, pause, scrub, and step frames any time. When you stop, VideoPrompt transcribes what you said and saves one JSON file for your coding agent.")
                 .font(.callout)
                 .foregroundStyle(.secondary)

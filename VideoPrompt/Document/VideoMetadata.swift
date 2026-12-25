@@ -93,7 +93,6 @@ nonisolated struct VideoSource: Sendable, Equatable, Hashable {
 
     var fileName: String { url.lastPathComponent }
     var isStillImage: Bool { metadata.stillImage != nil }
-    var displayKind: String { isStillImage ? "image" : "video" }
 
     static func == (lhs: VideoSource, rhs: VideoSource) -> Bool { lhs.url == rhs.url }
     func hash(into hasher: inout Hasher) { hasher.combine(url) }

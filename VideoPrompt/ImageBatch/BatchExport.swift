@@ -44,12 +44,13 @@ nonisolated struct BatchExport: Encodable, Sendable {
         }
         self.recordings = recordings
         let recording = FeedbackExport.Recording(
-            startedAt: recordings.first?.startedAt ?? exportedAt,
+            startedAt: [recordings.first?.startedAt, snapshot.progress.startedAt].compactMap(\.self).min() ?? exportedAt,
             durationSeconds: recordings.reduce(0) { $0 + $1.durationSeconds },
             locale: Set(recordings.map(\.locale)).count == 1 ? recordings.first?.locale : nil,
             transcriber: Set(recordings.map(\.transcriber)).count == 1 ? recordings.first?.transcriber : nil
         )
         let generator = FeedbackExportBuilder.defaultGenerator
+        let notes = snapshot.store.isSingleImage ? Self.imageNotes(takeCount: takes.count) : Self.batchNotes
         var items = try snapshot.images.enumerated().map { index, saved in
             try Task.checkCancellation()
             // Refresh even unvisited images. Keep feedback exportable if the original is offline.
@@ -65,30 +66,22 @@ nonisolated struct BatchExport: Encodable, Sendable {
                 excluded: snapshot.progress.excluded.contains(index),
                 feedback: FeedbackExport(
                     schemaVersion: FeedbackExport.currentSchemaVersion, generator: generator, exportedAt: exportedAt,
-                    notes: [
-                        "Excluded images should be left out of the library. Exclusion and approval override earlier feedback.",
-                        "Audio time runs across the batch, excluding pauses. Navigation lists visits to this image.",
-                        "Each word belongs to the image selected at its midpoint. Marks use the image at mouse-down.",
-                        "Marks use coordinates from 0 to 1 relative to the oriented image, starting at top left."
-                    ],
-                    source: source, recording: recording, transcript: [], marks: [], navigation: []
+                    notes: notes,
+                    source: source, recording: recording, transcript: [], marks: [], navigation: [],
+                    writtenNote: snapshot.progress.imageNotes[index].flatMap(Self.exportNote)
                 )
             )
         }
 
+        var offsets: [Double] = []
         var offset = 0.0
         for (take, info) in zip(takes, recordings) {
+            offsets.append(offset)
             let duration = info.durationSeconds
             let visits = take.visits
             for (i, visit) in visits.enumerated() {
                 let end = i + 1 < visits.count ? visits[i + 1].time : duration
                 items[visit.image].feedback.navigation.append(Self.span(offset + min(visit.time, duration), offset + min(end, duration)))
-            }
-            for entry in take.marks {
-                var mark = entry.mark
-                mark.anchor.recordingTime += offset
-                let index = items[entry.image].feedback.marks.count
-                items[entry.image].feedback.marks.append(FeedbackExportBuilder.exportMark(mark, index: index, position: Self.position))
             }
             for segment in snapshot.transcripts[take.id]?.segments ?? [] {
                 for part in take.split(segment, offset: offset) {
@@ -106,7 +99,60 @@ nonisolated struct BatchExport: Encodable, Sendable {
             }
             offset += duration
         }
+
+        for ordered in snapshot.progress.orderedMarks {
+            let entry = ordered.entry
+            let index = items[entry.image].feedback.marks.count
+            var mark = entry.mark
+            if let take = ordered.take { mark.anchor.recordingTime += offsets[take] }
+            var exported = FeedbackExportBuilder.exportMark(mark, index: index, position: Self.position)
+            if ordered.take == nil { exported.audioTimeSeconds = nil }
+            exported.number = index + 1
+            exported.note = entry.note.flatMap(Self.exportNote)
+            items[entry.image].feedback.marks.append(exported)
+        }
         images = items
+    }
+
+    private static func exportNote(_ note: TypedNote) -> FeedbackExport.WrittenNote? {
+        guard !note.isBlank else { return nil }
+        return .init(text: note.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                     audioTimeSeconds: (note.audioTime * 1000).rounded() / 1000)
+    }
+
+    private static let writtenNotes = [
+        "writtenNote is what the person typed about the whole image. A mark's note is what they typed about that spot.",
+        "A typed note's audioTimeSeconds is how much had been recorded when it was last edited. If typed and spoken feedback disagree, the later one wins.",
+        "Marks without audioTimeSeconds were made while the microphone was off. number is the mark's number in the app.",
+    ]
+
+    private static let batchNotes = [
+        "Excluded images should be left out of the library, whatever other feedback they have.",
+        "Approval overrides spoken feedback and marks without a note. If an approved image has typed notes, keep it and act on those notes.",
+        "Audio time runs across the batch, excluding pauses. Navigation lists visits to this image.",
+        "Each word belongs to the image selected at its midpoint. Marks use the image at mouse-down.",
+        "Marks use coordinates from 0 to 1 relative to the oriented image, starting at top left.",
+    ] + writtenNotes
+
+    private static func imageNotes(takeCount: Int) -> [String] {
+        [
+            "audio*Seconds values are elapsed time in the feedback recording.",
+            "The source is a static image; every source position is frame 1 at time zero.",
+            "words time each spoken word in recording time. confidence, from 0 to 1, is the speech engine's certainty; treat low-confidence words, especially negations, as possibly misheard.",
+            "Mark coordinates are normalized to the image: x and y run from 0 to 1 with the origin at the top left.",
+            "Draw the marks directly on the original image (respecting its EXIF orientation). The videoprompt-feedback agent skill does this for you, if you have it.",
+        ] + writtenNotes + (takeCount > 1
+            ? ["The recording was paused and resumed. Audio times run across all \(takeCount) takes, excluding the pauses."] : [])
+    }
+
+    /// Writes a single image's feedback as one file next to it.
+    @concurrent
+    static func writeImage(_ snapshot: BatchSnapshot, mode: FeedbackFileWriter.Mode) async throws -> URL {
+        let data = try Self(snapshot: snapshot).images[0].feedback.encoded()
+        try Task.checkCancellation()
+        let source = snapshot.images[0].url
+        return try await FeedbackFileWriter.write(data, named: FeedbackExportBuilder.defaultFilename(for: source),
+                                                  in: source.deletingLastPathComponent(), mode: mode)
     }
 
     /// Stage the files together so an interrupted export never looks like a finished batch.
@@ -138,9 +184,9 @@ nonisolated struct BatchExport: Encodable, Sendable {
     }
 }
 
-nonisolated private extension BatchProgress.Take {
+nonisolated extension BatchProgress.Take {
     /// Search the visit starts, treating a word exactly on a boundary as part of the new visit.
-    func visit(at time: Double) -> Int {
+    private func visit(at time: Double) -> Int {
         var low = 0
         var high = visits.count
         while low + 1 < high {
@@ -152,18 +198,20 @@ nonisolated private extension BatchProgress.Take {
 
     func split(_ segment: TranscribedSegment, offset: Double) -> [(image: Int, segment: TranscribedSegment, uncertain: Bool)] {
         guard !segment.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        // An engine can time the last word slightly past the audio. Keep it out of the next take.
+        func shift(_ time: Double) -> Double { offset + min(time, duration ?? .infinity) }
         if segment.words.isEmpty {
             let i = visit(at: (segment.start + segment.end) / 2)
             let uncertain = visit(at: segment.start) != visit(at: segment.end.nextDown)
-            return [(visits[i].image, TranscribedSegment(text: segment.text, start: offset + segment.start,
-                                                          end: offset + segment.end), uncertain)]
+            return [(visits[i].image, TranscribedSegment(text: segment.text, start: shift(segment.start),
+                                                          end: shift(segment.end)), uncertain)]
         }
         var groups: [(visit: Int, words: [TranscribedWord])] = []
         for var word in segment.words {
             let i = visit(at: (word.start + word.end) / 2)
             if groups.last?.visit != i { groups.append((i, [])) }
-            word.start += offset
-            word.end += offset
+            word.start = shift(word.start)
+            word.end = shift(word.end)
             groups[groups.count - 1].words.append(word)
         }
         return groups.compactMap { i, words in

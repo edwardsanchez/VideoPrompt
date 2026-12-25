@@ -10,14 +10,28 @@ protocol AnnotationTarget {
     var isPlayingContinuously: Bool { get }
     var visibleMarks: [Mark] { get }
     var allMarks: [Mark] { get }
+    /// Changes when recording starts or stops, which ends a gesture in progress.
+    var captureID: UUID? { get }
+    /// Marks stay on screen instead of fading.
+    var keepsMarksVisible: Bool { get }
+    var highlightedMark: UUID? { get }
+    /// Labels each mark, in the order of `allMarks`.
+    var numbersMarks: Bool { get }
     func beginMark() -> MarkAnchor?
     func commitMark(_ shape: MarkShape, anchor: MarkAnchor) -> Mark?
 }
 
+extension AnnotationTarget {
+    var captureID: UUID? { nil }
+    var keepsMarksVisible: Bool { false }
+    var highlightedMark: UUID? { nil }
+    var numbersMarks: Bool { false }
+}
+
 extension VideoWindowModel: AnnotationTarget {
     var imageSize: CGSize { source.metadata.presentationSize }
-    var isStillImage: Bool { source.isStillImage }
-    var isPlayingContinuously: Bool { playback?.isPlaying == true && playback?.isScrubbing != true }
+    var isStillImage: Bool { false }
+    var isPlayingContinuously: Bool { playback.isPlaying && !playback.isScrubbing }
     var allMarks: [Mark] { capture.marks }
 }
 
@@ -35,8 +49,9 @@ struct AnnotationOverlay<Target: AnnotationTarget>: View {
 
     var body: some View {
         ZStack {
-            ForEach(shownMarks) { mark in
-                MarkCanvas(shape: mark.shape, mapper: mapper, isDraft: false)
+            ForEach(shownMarks, id: \.mark.id) { item in
+                MarkCanvas(shape: item.mark.shape, mapper: mapper, isDraft: false, number: item.number,
+                           isHighlighted: item.mark.id == model.highlightedMark)
                     .transition(.opacity)
             }
             if let draft {
@@ -48,6 +63,17 @@ struct AnnotationOverlay<Target: AnnotationTarget>: View {
         .gesture(markGesture(mapper: mapper), isEnabled: model.canAnnotate)
         .onChange(of: model.canAnnotate) {
             draft = nil
+            // Turning the gesture off mid-drag can skip its end.
+            if model.canAnnotate { isIgnoringGesture = false }
+        }
+        .onChange(of: model.captureID) {
+            // The rest of this drag belongs to neither recording.
+            if draft != nil { isIgnoringGesture = true }
+            draft = nil
+        }
+        .onChange(of: model.keepsMarksVisible) {
+            // Fade them as if they had just been drawn.
+            if !model.keepsMarksVisible { presence.didReveal(model.visibleMarks.map(\.id), at: .now) }
         }
         .onChange(of: model.currentFrameKey, initial: revealOnAppear) {
             let onFrame = model.visibleMarks.map(\.id)
@@ -71,9 +97,13 @@ struct AnnotationOverlay<Target: AnnotationTarget>: View {
     }
 
     /// Marks currently lingering on screen.
-    private var shownMarks: [Mark] {
+    private var shownMarks: [(mark: Mark, number: Int?)] {
         let onFrame = Set(model.visibleMarks.map(\.id))
-        return model.allMarks.filter { presence.isVisible($0.id, isOnCurrentFrame: onFrame.contains($0.id)) }
+        return model.allMarks.enumerated().compactMap { offset, mark in
+            let isOnFrame = onFrame.contains(mark.id)
+            guard isOnFrame && model.keepsMarksVisible || presence.isVisible(mark.id, isOnCurrentFrame: isOnFrame) else { return nil }
+            return (mark, model.numbersMarks ? offset + 1 : nil)
+        }
     }
 
     private var surfaceDescription: String {
@@ -132,10 +162,15 @@ private struct MarkCanvas: View {
     let shape: MarkShape
     let mapper: VideoCoordinateMapper
     let isDraft: Bool
+    var number: Int?
+    var isHighlighted = false
 
     var body: some View {
-        Canvas { context, _ in
-            MarkRenderer.draw(shape, in: &context, mapper: mapper, isDraft: isDraft)
+        Canvas { context, size in
+            MarkRenderer.draw(shape, in: &context, mapper: mapper, isDraft: isDraft, isHighlighted: isHighlighted)
+            if let number {
+                MarkRenderer.drawBadge(number, for: shape, in: &context, size: size, mapper: mapper)
+            }
         }
         .allowsHitTesting(false)
     }
@@ -164,8 +199,8 @@ nonisolated struct DraftMark: Sendable, Equatable {
 enum MarkRenderer {
     static let color = Color(red: 1, green: 0.23, blue: 0.19)
 
-    static func draw(_ shape: MarkShape, in context: inout GraphicsContext, mapper: VideoCoordinateMapper, isDraft: Bool) {
-        let lineWidth: CGFloat = 3
+    static func draw(_ shape: MarkShape, in context: inout GraphicsContext, mapper: VideoCoordinateMapper, isDraft: Bool, isHighlighted: Bool = false) {
+        let lineWidth: CGFloat = isHighlighted ? 5 : 3
         let outline = GraphicsContext.Shading.color(.black.opacity(0.45))
         let fill = GraphicsContext.Shading.color(color.opacity(isDraft ? 0.8 : 1))
 
@@ -184,5 +219,28 @@ enum MarkRenderer {
         case .rectangle(let rect):
             stroke(Path(mapper.surfaceRect(for: rect)))
         }
+    }
+
+    /// The mark's number, beside its top-right corner and kept on screen near the edges.
+    static func drawBadge(_ number: Int, for shape: MarkShape, in context: inout GraphicsContext, size: CGSize, mapper: VideoCoordinateMapper) {
+        let corner: CGPoint
+        switch shape {
+        case .point(let point):
+            let center = mapper.surfacePoint(for: point)
+            corner = CGPoint(x: center.x + 14, y: center.y - 14)
+        case .rectangle(let rect):
+            let frame = mapper.surfaceRect(for: rect)
+            corner = CGPoint(x: frame.maxX, y: frame.minY)
+        }
+        let text = context.resolve(Text(number, format: .number).font(.system(size: 11, weight: .bold)).foregroundStyle(.white))
+        let height: CGFloat = 18
+        let width = max(height, text.measure(in: size).width + 9)
+        guard size.width > width, size.height > height else { return }
+        let frame = CGRect(x: min(max(corner.x - height / 2, 0), size.width - width),
+                           y: min(max(corner.y - height / 2, 0), size.height - height), width: width, height: height)
+        let badge = Path(roundedRect: frame, cornerRadius: height / 2)
+        context.fill(badge, with: .color(color))
+        context.stroke(badge, with: .color(.white), lineWidth: 1.5)
+        context.draw(text, at: CGPoint(x: frame.midX, y: frame.midY))
     }
 }

@@ -55,3 +55,11 @@ nonisolated enum FeedbackFileWriter {
         return pathExtension.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(pathExtension)"
     }
 }
+
+/// A feedback file with the same name is already next to the source.
+struct SaveConflict: Identifiable, Equatable {
+    let id = UUID()
+    var fileName: String
+    /// The name Keep Both would use, like `Demo Feedback 2.json`.
+    var keepBothName: String
+}

@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Keys are sorted in the encoded file, so the same capture always produces the same bytes.
 nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 3
+    static let currentSchemaVersion = 4
 
     var schemaVersion: Int
     var generator: String
@@ -17,6 +17,15 @@ nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
     /// Everything on screen from the start of the recording to its end, in order, including
     /// stretches where nobody was talking.
     var navigation: [SourceSpan]
+    /// What the person typed about the whole image.
+    var writtenNote: WrittenNote? = nil
+
+    /// Text the person typed.
+    struct WrittenNote: Codable, Equatable, Sendable {
+        var text: String
+        /// How much had been recorded when the text was last edited.
+        var audioTimeSeconds: Double
+    }
 
     struct Source: Codable, Equatable, Sendable {
         /// Image or video. Missing in feedback files created before still-image support.
@@ -90,12 +99,16 @@ nonisolated struct FeedbackExport: Codable, Equatable, Sendable {
 
     struct Mark: Codable, Equatable, Sendable {
         var index: Int
+        /// The number shown in the app, from 1. Images only.
+        var number: Int?
         /// `point` or `rectangle`.
         var kind: String
-        var audioTimeSeconds: Double
+        /// Missing for a mark made while the microphone was off.
+        var audioTimeSeconds: Double?
         var source: SourcePosition
         var point: Point?
         var rectangle: Rectangle?
+        var note: WrittenNote?
     }
 
     static func encoder() -> JSONEncoder {

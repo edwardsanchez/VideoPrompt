@@ -22,6 +22,7 @@ struct VideoPromptApp: App {
         .commands {
             OpenBatchCommands()
             ImageZoomCommands()
+            NotesCommands()
             PlaybackCommands()
             FeedbackCommands()
             HelpCommands()

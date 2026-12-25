@@ -4,6 +4,7 @@ import SwiftUI
 struct ImageBatchView: View {
     @Bindable var model: ImageBatchModel
     @State private var detailWidth: CGFloat = 0
+    @AppStorage(NotesSidebar.visibilityKey, store: AppDependencies.settingsDefaults) private var showsNotes = true
 
     var body: some View {
         NavigationSplitView {
@@ -13,10 +14,11 @@ struct ImageBatchView: View {
         } detail: {
             VStack(spacing: 0) {
                 BatchBanner(model: model)
-                BatchStage(model: model, index: model.index)
+                BatchStage(model: model, index: model.index, showsNotes: showsNotes)
                     .id(model.index)
             }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { detailWidth = $0 }
+            .modifier(NotesInspector(model: model, isPresented: $showsNotes))
             .toolbar(removing: .title)
             .toolbar {
                 ToolbarItem(placement: .navigation) {
@@ -85,7 +87,7 @@ struct ImageBatchView: View {
                 .visibilityPriority(.high)
             }
         }
-        .frame(minWidth: 780, minHeight: 400)
+        .frame(minWidth: showsNotes ? 960 : 780, minHeight: 400)
         .focusedSceneValue(\.imageBatch, model)
         .onAppear { model.processPendingTakes() }
         .onDisappear { model.close() }
@@ -102,6 +104,7 @@ private struct BatchSidebar: View {
     @Bindable var model: ImageBatchModel
 
     var body: some View {
+        let withNotes = model.imagesWithNotes
         ScrollViewReader { proxy in
             List(selection: $model.selection) {
                 ForEach(model.images.enumerated(), id: \.offset) { index, image in
@@ -111,6 +114,11 @@ private struct BatchSidebar: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 0)
+                        if withNotes.contains(index) {
+                            Image(systemName: "note.text")
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Has notes")
+                        }
                         if model.progress.excluded.contains(index) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.red)

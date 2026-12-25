@@ -50,7 +50,7 @@ nonisolated enum FeedbackExportBuilder {
             FeedbackExport.SourcePosition(
                 seconds: round(seconds, places: 6),
                 timestamp: Timecode.string(for: seconds),
-                frame: source.isStillImage ? 1 : frameIndex.map { $0.frameIndex(at: seconds) + 1 }
+                frame: frameIndex.map { $0.frameIndex(at: seconds) + 1 }
             )
         }
 
@@ -87,20 +87,20 @@ nonisolated enum FeedbackExportBuilder {
             exportedAt: exportedAt,
             notes: [
                 "audio*Seconds values are elapsed time in the feedback recording, not source video time.",
-                source.isStillImage ? "The source is a static image; every source position is frame 1 at time zero." : "Source positions give the source video time, an HH:MM:SS.mmm timestamp, and a one-based frame number in presentation order.",
+                "Source positions give the source video time, an HH:MM:SS.mmm timestamp, and a one-based frame number in presentation order.",
                 "sourceSpans list every source location visited while a segment was spoken, in the order visited. A span whose start and end match means playback was paused there.",
                 "navigation lists the same kind of spans for the whole recording, including silences, so it shows what was watched, stepped or scrubbed before something was said.",
                 "words time each spoken word in recording time. confidence, from 0 to 1, is the speech engine's certainty; treat low-confidence words, especially negations, as possibly misheard.",
                 "Mark coordinates are normalized to the visible source image: x and y run from 0 to 1 with the origin at the top left.",
-                source.isStillImage ? "Draw the marks directly on the original image (respecting its EXIF orientation). The videoprompt-feedback agent skill does this for you, if you have it." : "To see what a mark points at, take the frame at its source.seconds from the video and draw the mark on it. The videoprompt-feedback agent skill does this for every referenced frame, if you have it.",
+                "To see what a mark points at, take the frame at its source.seconds from the video and draw the mark on it. The videoprompt-feedback agent skill does this for every referenced frame, if you have it.",
             ] + (capture.takes.count > 1 ? ["The recording was paused and resumed. Audio times run across all \(capture.takes.count) takes, excluding the pauses."] : []),
             source: FeedbackExport.Source(
-                mediaType: source.displayKind,
+                mediaType: "video",
                 fileName: source.fileName,
                 path: source.url.path(percentEncoded: false),
                 durationSeconds: round(source.metadata.duration, places: 6),
                 duration: Timecode.string(for: source.metadata.duration),
-                frameCount: source.isStillImage ? 1 : frameIndex?.frameCount,
+                frameCount: frameIndex?.frameCount,
                 width: Int(source.metadata.presentationSize.width.rounded()),
                 height: Int(source.metadata.presentationSize.height.rounded())
             ),
@@ -163,8 +163,8 @@ nonisolated enum FeedbackExportBuilder {
     }
 
     /// A filename like `Demo Feedback.json` for `Demo.mov`. Saving adds a number if asked to keep both.
-    static func defaultFilename(for source: VideoSource) -> String {
-        "\(source.url.deletingPathExtension().lastPathComponent) Feedback.json"
+    static func defaultFilename(for source: URL) -> String {
+        "\(source.deletingPathExtension().lastPathComponent) Feedback.json"
     }
 
     private static func exportPoint(_ point: NormalizedPoint) -> FeedbackExport.Point {

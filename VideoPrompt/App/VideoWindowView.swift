@@ -8,7 +8,10 @@ struct VideoDocumentView: View {
 
     var body: some View {
         Group {
-            if let model {
+            if let source = document.source, let image = source.metadata.stillImage {
+                ImageDocumentView(url: source.url, bitmap: image)
+                    .id(source.url)
+            } else if let model {
                 VideoWindowView(model: model)
             } else {
                 ProgressView("Opening…")
@@ -16,7 +19,7 @@ struct VideoDocumentView: View {
             }
         }
         .task(id: document.source) {
-            guard let source = document.source, model?.source != source else { return }
+            guard let source = document.source, !source.isStillImage, model?.source != source else { return }
             model?.close()
             model = VideoWindowModel(
                 source: source,
@@ -35,10 +38,8 @@ struct VideoWindowView: View {
         VStack(spacing: 0) {
             CaptureBanner(model: model)
             VideoStage(model: model)
-            if let playback = model.playback {
-                Divider()
-                PlaybackControlsView(playback: playback)
-            }
+            Divider()
+            PlaybackControlsView(playback: model.playback)
         }
         .frame(minWidth: 520, minHeight: 360)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
@@ -56,13 +57,14 @@ struct VideoWindowView: View {
             .visibilityPriority(.high)
             ToolbarItem(placement: .primaryAction) {
                 FinishReviewButton(session: model.capture)
-                    .help("Save all feedback next to the \(model.source.displayKind) (⇧⌘E)")
+                    .help("Save all feedback next to the video (⇧⌘E)")
                     .accessibilityIdentifier("toolbar.finish")
             }
             .visibilityPriority(.high)
         }
         .focusedSceneValue(\.videoWindow, model)
-        .modifier(SaveConflictAlert(capture: model.capture))
+        .modifier(SaveConflictAlert(conflict: model.capture.saveConflict, dismiss: model.capture.dismissSaveConflict,
+                                    resolve: model.capture.resolveSaveConflict(replace:)))
         .confirmationDialog(
             "Discard this feedback?",
             isPresented: $model.isConfirmingDiscard
@@ -88,24 +90,26 @@ struct VideoWindowView: View {
     }
 }
 
-/// Asks what to do when a feedback file with the same name is already next to the video.
-private struct SaveConflictAlert: ViewModifier {
-    let capture: FeedbackCaptureController
+/// Asks what to do when a feedback file with the same name is already next to the source.
+struct SaveConflictAlert: ViewModifier {
+    let conflict: SaveConflict?
+    let dismiss: () -> Void
+    let resolve: (_ replace: Bool) -> Void
 
     func body(content: Content) -> some View {
         content.alert(
-            "“\(capture.saveConflict?.fileName ?? "")” already exists.",
+            "“\(conflict?.fileName ?? "")” already exists.",
             isPresented: Binding(
-                get: { capture.saveConflict != nil },
-                set: { if !$0 { capture.dismissSaveConflict() } }
+                get: { conflict != nil },
+                set: { if !$0 { dismiss() } }
             ),
-            presenting: capture.saveConflict
+            presenting: conflict
         ) { _ in
             Button("Replace", role: .destructive) {
-                capture.resolveSaveConflict(replace: true)
+                resolve(true)
             }
             Button("Keep Both") {
-                capture.resolveSaveConflict(replace: false)
+                resolve(false)
             }
             .keyboardShortcut(.defaultAction)
         } message: { conflict in
@@ -121,20 +125,13 @@ private struct VideoStage: View {
     @State private var surfaceSize: CGSize = .zero
 
     var body: some View {
-        Group {
-            if let image = model.source.metadata.stillImage {
-                ZoomableImage(bitmap: image, model: model)
-                    .id(model.source.url)
-            } else if let playback = model.playback {
-                PlayerSurface(player: playback.player)
-                    .overlay {
-                        AnnotationOverlay(model: model, mapper: VideoCoordinateMapper(
-                            surfaceSize: surfaceSize, videoSize: model.imageSize
-                        ))
-                    }
-                    .onGeometryChange(for: CGSize.self, of: { $0.size }) { surfaceSize = $0 }
+        PlayerSurface(player: model.playback.player)
+            .overlay {
+                AnnotationOverlay(model: model, mapper: VideoCoordinateMapper(
+                    surfaceSize: surfaceSize, videoSize: model.imageSize
+                ))
             }
-        }
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { surfaceSize = $0 }
         .background(.black)
         .overlay {
             if model.capture.isRecording {

@@ -72,8 +72,6 @@ private struct ImagePresentation<Target: AnnotationTarget>: View, Animatable {
     let onPan: (CGSize?) -> Void
     nonisolated var zoom: ImageZoom
 
-    @GestureState private var drag: CGSize?
-
     nonisolated var animatableData: ImageZoom.AnimatableData {
         get { zoom.animatableData }
         set { zoom.animatableData = newValue }
@@ -82,11 +80,7 @@ private struct ImagePresentation<Target: AnnotationTarget>: View, Animatable {
     var body: some View {
         let mapper = VideoCoordinateMapper(surfaceSize: size, videoSize: model.imageSize, zoom: zoom)
         let rect = mapper.videoRect
-        // Dragging draws marks while recording. Otherwise it moves the image.
-        let overflows = ImageScrollBar.overflows(rect.minX, rect.width, in: size.width)
-            || ImageScrollBar.overflows(rect.minY, rect.height, in: size.height)
-        let canDrag = overflows && !model.canAnnotate
-        AnnotationOverlay(model: model, mapper: mapper, revealOnAppear: isBatch)
+        AnnotationOverlay(model: model, mapper: mapper, revealOnAppear: true)
             .background {
                 Image(decorative: bitmap, scale: 1)
                     .resizable()
@@ -96,13 +90,6 @@ private struct ImagePresentation<Target: AnnotationTarget>: View, Animatable {
                     .allowsHitTesting(false)
             }
             .clipped()
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .updating($drag) { value, state, _ in state = value.translation },
-                isEnabled: canDrag
-            )
-            .onChange(of: drag) { onPan(drag) }
-            .pointerStyle(canDrag ? (drag == nil ? .grabIdle : .grabActive) : nil)
             .overlay(alignment: .bottomLeading) {
                 ImageScrollBar(axis: .horizontal, start: rect.minX, length: rect.width, extent: size.width, onPan: onPan)
             }

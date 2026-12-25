@@ -73,22 +73,28 @@ struct BatchFeedbackCommands: View {
             .disabled(!model.canRecord)
         Button("Retry Transcription", action: model.retryTranscription)
             .disabled(model.transcriptionError == nil)
-        Divider()
-        Button("Previous Image") { model.select(model.index - 1) }
-            .keyboardShortcut(.upArrow, modifiers: [])
-            .disabled(model.index == 0 || model.isFinishing)
-        Button("Next Image") { model.select(model.index + 1) }
-            .keyboardShortcut(.downArrow, modifiers: [])
-            .disabled(model.index + 1 == model.images.count || model.isFinishing)
-        Button(model.isApproved ? "Revoke Approval" : "Approve Image", action: model.toggleApproval)
-            .keyboardShortcut("a", modifiers: [])
-            .disabled(model.isFinishing)
-        Button(model.isExcluded ? "Undo Exclusion" : "Exclude Image", action: model.toggleExclusion)
-            .keyboardShortcut("x", modifiers: [])
-            .disabled(model.isFinishing)
+        if !model.isSingleImage {
+            Divider()
+            Button("Previous Image") { model.select(model.index - 1) }
+                .keyboardShortcut(.upArrow, modifiers: [])
+                .disabled(model.index == 0 || model.isFinishing)
+            Button("Next Image") { model.select(model.index + 1) }
+                .keyboardShortcut(.downArrow, modifiers: [])
+                .disabled(model.index + 1 == model.images.count || model.isFinishing)
+            Button(model.isApproved ? "Revoke Approval" : "Approve Image", action: model.toggleApproval)
+                .keyboardShortcut("a", modifiers: [])
+                .disabled(model.isFinishing)
+            Button(model.isExcluded ? "Undo Exclusion" : "Exclude Image", action: model.toggleExclusion)
+                .keyboardShortcut("x", modifiers: [])
+                .disabled(model.isFinishing)
+        }
         Divider()
         Button("Finish Review", action: model.finishReview)
             .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(!model.canFinish)
+        if model.isSingleImage {
+            Button("Discard Feedback…", action: model.requestDiscard)
+                .disabled(!model.canDiscard)
+        }
     }
 }

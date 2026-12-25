@@ -170,7 +170,6 @@ struct ImageBatchTests {
         let model = window(snapshot, mic: mic, factory: service)
         model.select(-1)
         #expect(model.index == 0 && !model.isApproved)
-        #expect(model.beginMark() == nil)
         model.toggleApproval()
         #expect(model.index == 1 && !model.isApproved)
         model.toggleApproval()
@@ -232,7 +231,7 @@ struct ImageBatchTests {
         #expect(model.marks(for: 0).count == 1)
         mic.currentTime = 6
         model.pause()
-        #expect(model.beginMark() == nil)
+        #expect(model.liveTakeID == nil)
         #expect(model.recordTitle == "Resume Recording")
         try #require(await waitUntil { model.transcripts.count == 1 })
         #expect(!FileManager.default.fileExists(atPath: snapshot.store.audioURL(takeID).path(percentEncoded: false)))
