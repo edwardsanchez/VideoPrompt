@@ -576,7 +576,7 @@ struct FeedbackCaptureTests {
         let data = try harness.savedData()
         let text = try #require(String(data: data, encoding: .utf8))
 
-        #expect(text.contains("\n  \"schemaVersion\" : 3"))
+        #expect(text.contains("\n  \"schemaVersion\" : 4"))
         #expect(text.contains("\"path\" : \"\(harness.source.url.path(percentEncoded: false))\""))
         #expect(export.schemaVersion == FeedbackExport.currentSchemaVersion)
         #expect(export.source.fileName == "Demo Recording.mov")

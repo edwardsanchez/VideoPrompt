@@ -24,6 +24,10 @@ private final class ScrollEvent: NSEvent {
     override var window: NSWindow? { target }
     override var windowNumber: Int { number }
     override var type: NSEvent.EventType { .scrollWheel }
+    /// NSApplication traces events through this. The default throws for an event it didn't create.
+    override var cgEvent: CGEvent? {
+        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 0, wheel2: 0, wheel3: 0)
+    }
     override var locationInWindow: CGPoint { CGPoint(x: 100, y: 150) }
     override var hasPreciseScrollingDeltas: Bool { true }
     override var scrollingDeltaX: CGFloat { delta.width }
@@ -46,16 +50,23 @@ struct ImagePinchTests {
         context.fill(CGRect(x: 200, y: 0, width: 200, height: 300))
         let bitmap = try #require(context.makeImage())
         let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
-        let metadata = VideoMetadata(duration: 0, presentationSize: frame.size, nominalFrameRate: 0, stillImage: bitmap)
-        let model = VideoWindowModel(source: VideoSource(url: URL(filePath: "/test.png"), metadata: metadata),
-                                     recorder: ManualClockRecorder(),
-                                     transcriptionFactory: StubTranscription(.failure(StubTranscriptionError())))
+        let media = try TestMedia()
+        let url = media.directory.appending(path: "Test.png")
+        try #require(NSBitmapImageRep(cgImage: bitmap).representation(using: .png, properties: [:])).write(to: url)
+        let recorder = ManualClockRecorder()
+        let model = ImageBatchModel(
+            snapshot: try await BatchStore.openImage(url, in: media.directory.appending(path: "Reviews")),
+            makeRecorder: { destination in
+                recorder.destination = destination
+                return recorder
+            }, factory: StubTranscription(.failure(StubTranscriptionError())))
         defer { model.close() }
-        await model.capture.beginRecording()
+        await model.beginRecording()
+        let target = ImageAnnotationTarget(model: model, index: 0, imageSize: frame.size, showsNotes: false)
         let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let view = FirstMouseHostingView(rootView: ZoomableImage(bitmap: bitmap, model: model))
+        let view = FirstMouseHostingView(rootView: ZoomableImage(bitmap: bitmap, model: target))
         window.contentView = view
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(150))
@@ -93,7 +104,7 @@ struct ImagePinchTests {
             try await Task.sleep(for: .milliseconds(50))
         }
 
-        func drag(from start: CGPoint, to end: CGPoint) async throws {
+        func drag(from start: CGPoint, to end: CGPoint, halfway: () -> Void = {}) async throws {
             let steps: [(NSEvent.EventType, CGPoint)] = [
                 (.leftMouseDown, start),
                 (.leftMouseDragged, CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)),
@@ -105,6 +116,10 @@ struct ImagePinchTests {
                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
                 window.sendEvent(event)
                 try await Task.sleep(for: .milliseconds(50))
+                if type == .leftMouseDragged, location != end {
+                    halfway()
+                    try await Task.sleep(for: .milliseconds(50))
+                }
             }
         }
 
@@ -119,19 +134,26 @@ struct ImagePinchTests {
         try await drag(from: CGPoint(x: 50, y: 7), to: CGPoint(x: 144, y: 7))
         #expect(try brightness(at: 190) < 0.1)
         #expect(try brightness(at: 210) > 0.9)
-        #expect(model.visibleMarks.isEmpty)
+        #expect(model.marks(for: 0).isEmpty)
 
-        // While recording, dragging the image draws. Otherwise it pans.
+        // Dragging the image draws, whether or not it's recording.
         try await drag(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 160, y: 140))
-        #expect(model.visibleMarks.count == 1)
+        #expect(model.marks(for: 0).count == 1)
         #expect(try brightness(at: 210) > 0.9)
-        model.capture.pause()
-        try #require(!model.canAnnotate)
+        model.pause()
         try await Task.sleep(for: .milliseconds(50))
-        try await drag(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 200, y: 100))
-        #expect(try brightness(at: 290) < 0.1)
-        #expect(try brightness(at: 310) > 0.9)
-        #expect(model.visibleMarks.count == 1)
+        try await drag(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 160, y: 60))
+        #expect(try brightness(at: 210) > 0.9)
+        #expect(model.reviewMarks(for: 0).map(\.isSpoken) == [true, false])
+        #expect(model.marks(for: 0).last?.shape.kind == "rectangle")
+
+        // Pausing in the middle of a drag drops it, and the next one works.
+        await model.beginRecording()
+        try await Task.sleep(for: .milliseconds(50))
+        try await drag(from: CGPoint(x: 100, y: 200), to: CGPoint(x: 160, y: 240), halfway: { model.pause() })
+        #expect(model.marks(for: 0).count == 2)
+        try await drag(from: CGPoint(x: 100, y: 200), to: CGPoint(x: 160, y: 240))
+        #expect(model.reviewMarks(for: 0).count == 2 && model.markToEdit == model.marks(for: 0).last?.id)
 
         try await pinch(-0.5)
         #expect(try brightness(at: 210) > 0.9)

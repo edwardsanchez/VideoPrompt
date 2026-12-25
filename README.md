@@ -26,6 +26,8 @@ The point is to give an agent the same context a person sitting beside you would
   drop them on the Dock icon. Source videos are read-only.
 - **Still images.** PNG, JPG, and JPEG open in the same window without playback controls.
   Record and annotate the image exactly as you would a paused video.
+- **Typed notes on images.** When you can't talk, click a spot and type. Notes work with or
+  without a recording, on single images and batches.
 - **Image batches.** Review many PNG and JPEG files in one window. Keep talking while
   you move between images, approve with A, exclude with X, and resume an autosaved review later.
 - **Frame-accurate playback.** Play, pause, scrub, and step frame by frame. Frame numbers
@@ -100,10 +102,28 @@ ditto build/DerivedData/Build/Products/Release/VideoPrompt.app /Applications/Vid
    as `<source name> Feedback 2.json`, then `3`, and so on.
 6. **Give the JSON to your agent**, together with the video or image if the agent can read it.
 
-Closing the window before you finish deletes the recording. Only image batches autosave.
+Closing a video's window before you finish deletes the recording. Images autosave.
 
 If transcription or saving fails, or you cancel the Replace question, the recording isn't
 lost. A banner lets you retry, save, or discard it.
+
+### Type notes on an image
+
+Images and image batches have a **Notes** sidebar on the right. Show or hide it with the toolbar
+button or **⌃⌘I**.
+
+- Type in the first field for a note about the whole image.
+- While you aren't recording, **click a spot** or **drag around an area** on the image. The mark gets
+  a number, and the cursor moves to its note. A mark you leave blank goes away.
+- While recording, clicks and drags mark what you're talking about, as usual. They appear in the
+  sidebar with a microphone, and you can add a typed note to them too.
+- Below the marks, the sidebar shows what you said about the image once it's transcribed.
+- Press **Esc** to leave a note. Letters and arrow keys work as shortcuts again after that.
+
+You can finish a review with typed notes alone. A single image autosaves from its first note, mark
+or recording: close the window and open the same image again to continue. The saved feedback is matched
+to the image's location, so finish before you move or rename the file. **Feedback › Discard Feedback…**
+deletes it.
 
 ### Zoom an image
 
@@ -112,8 +132,7 @@ Zoom follows the pointer over the image and uses the center otherwise. Press **�
 to fit the whole image again. Each new batch image starts at fit.
 
 When the image is larger than the window, scroll with two fingers or the mouse wheel, or
-drag the scroll bars, to move around. You can also drag the image itself when you aren't
-recording; while recording, dragging draws a rectangle.
+drag the scroll bars, to move around. Dragging on the image itself draws a rectangle.
 
 ### Review an image batch
 
@@ -126,13 +145,14 @@ Single images and selections that include videos open as individual documents.
   checkmark. Press **X** or click the circled X to exclude an image from the library
   and advance. Excluded images have a red X. Each decision replaces the other.
   Repeat the same action to clear it without advancing. Source files stay intact.
+- The Notes sidebar follows the selected image. A note symbol in the list marks images with typed notes.
 - Press **⇧⌘R** to record, pause, or resume. Click and drag as usual while recording.
   You can keep talking as you change images. Each pause sends just the audio since
   you started or last resumed to the selected transcription engine. You can resume
   immediately while earlier takes process in order. If you never pause, the entire
   recording is one take. You can also approve images without starting the microphone.
 - Close the window at any time. **File › Open Recent** restores the batch, selection,
-  approvals, marks, and transcripts. Any unfinished transcription resumes with the
+  approvals, notes, marks, and transcripts. Any unfinished transcription resumes with the
   engine chosen in Settings. The microphone stays off until you resume.
 - Click **Finish Review** (⇧⌘E) to end the current recording and export once transcription
   finishes. A new **Image Batch Feedback** folder appears next to the first image.
@@ -141,7 +161,8 @@ Single images and selections that include videos open as individual documents.
 **Review.json** contains recording metadata and an ordered `images` array. Each entry
 also has its own numbered JSON file for handing off just that image. These files
 use the still-image format below, plus `feedbackFile`, `approved` and `excluded`. The two decisions are
-mutually exclusive and take precedence over earlier feedback. Keep the originals at their recorded paths.
+mutually exclusive and take precedence over earlier speech and marks. An approved image with typed notes
+means "keep it, and make these changes". Keep the originals at their recorded paths.
 
 Audio times run across all takes, excluding pauses. Each image's `navigation` lists
 the times it was selected. Words go to the image selected at each word's midpoint.
@@ -158,6 +179,7 @@ goes to the image at its midpoint with a note to verify the assignment.
 | Go to beginning | ⌘← |
 | Start / pause / resume recording | ⇧⌘R |
 | Finish review, or save unsaved feedback | ⇧⌘E |
+| Show / hide notes on an image | ⌃⌘I |
 | Gesture guide | ⌘? |
 
 The Playback and Feedback menus follow the front window. In a batch, Feedback lists
@@ -206,7 +228,7 @@ Speech the replacements do the work.
 
 ## The feedback file
 
-Every standalone recording produces one JSON file. Keys are sorted, so the same capture always
+Every standalone review produces one JSON file. Keys are sorted, so the same capture always
 produces the same bytes. Here is a shortened example:
 
 ```json
@@ -237,7 +259,7 @@ produces the same bytes. Here is a shortened example:
     "startedAt" : "2026-12-07T23:31:41Z",
     "transcriber" : "Apple Speech"
   },
-  "schemaVersion" : 3,
+  "schemaVersion" : 4,
   "source" : {
     "mediaType" : "video",
     "duration" : "00:01:12.000",
@@ -284,6 +306,12 @@ How to read it:
   span and navigation span refers to frame 1 at time zero. The recording clock still tracks
   speech and marks independently. The source file remains unchanged.
 
+- **Typed notes** (images only). `writtenNote` is the note about the whole image, and a mark's `note` is
+  the text typed for it. Each has `text` and `audioTimeSeconds`, the amount recorded when it was last
+  edited, which shows whether it came before or after something you said. A mark's `number` is the one
+  shown in the app. Marks made while you weren't recording have no `audioTimeSeconds`. The `notes` array is
+  unrelated: it explains the format to your agent.
+
 - **Two clocks.** `audio*Seconds` fields count time into the feedback recording, excluding
   pauses. `source`
   positions are times in the video. Every source position includes seconds, an
@@ -310,8 +338,10 @@ How to read it:
   The video is never uploaded.
 - The ElevenLabs API key is stored in your Keychain.
 - Logs never include audio, transcripts, vocabulary, or file paths.
-- For a single image or video, audio is stored in a temporary folder and deleted after
-  you save or discard the feedback.
+- For a video, audio is stored in a temporary folder and deleted after you save or discard
+  the feedback.
+- Unfinished feedback on single images autosaves locally in
+  `~/Library/Application Support/VideoPrompt/Image Reviews/` and is deleted once you save or discard it.
 - Image batches autosave locally in `~/Library/Application Support/VideoPrompt/Image Batches/`.
   Each review directory holds its list of source paths, progress, and transcripts.
   Each audio take stays there until its transcript is saved. Exported feedback is separate.
@@ -366,5 +396,5 @@ xcodebuild test -project VideoPrompt.xcodeproj -scheme VideoPrompt \
 
 ## Status
 
-VideoPrompt is an early prototype. The feedback format (`schemaVersion` 3) may still
+VideoPrompt is an early prototype. The feedback format (`schemaVersion` 4) may still
 change.

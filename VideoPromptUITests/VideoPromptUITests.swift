@@ -630,6 +630,129 @@ final class VideoPromptUITests: XCTestCase {
 
     // MARK: Helpers
 
+    // MARK: Typed notes
+
+    @MainActor
+    func testTypedNotesOnASingleImageSurviveClosingAndSaveWithoutRecording() async throws {
+        try writeBatchImages(["Circle.png"])
+        let url = workDirectory.appending(path: "Circle.png")
+        let app = batchApp()
+        app.launch()
+        if app.windows["open-panel"].firstMatch.waitForExistence(timeout: 3) {
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        let target = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "VideoPrompt.app")
+        _ = try await NSWorkspace.shared.open([url], withApplicationAt: target, configuration: .init())
+        let surface = app.descendants(matching: .any)["video.surface"].firstMatch
+        let finish = app.buttons["toolbar.finish"].firstMatch
+        let imageNote = app.textViews["notes.image"].firstMatch
+        let markNote = app.textViews["notes.mark.1"].firstMatch
+        XCTAssertTrue(imageNote.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(finish.isEnabled)
+
+        // A click that isn't followed by a note leaves nothing behind.
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4)).click()
+        XCTAssertTrue(markNote.waitForExistence(timeout: 3), app.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(markNote.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(waitFor(surface, labelContains: "0 marks"))
+
+        // Clicking puts the cursor in the new note, and Return adds a line.
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(markNote.waitForExistence(timeout: 3))
+        app.typeText("Make this\nrounder")
+        XCTAssertTrue(waitFor(markNote, labelContains: "Make this\nrounder"))
+        imageNote.click()
+        app.typeText("Too heavy")
+        XCTAssertTrue(waitFor(imageNote, labelContains: "Too heavy"))
+        XCTAssertTrue(finish.isEnabled)
+        attachScreenshot(app, name: "Typed notes on one image")
+
+        // The smallest window still fits the notes and the toolbar.
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
+            .click(forDuration: 0.3, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)))
+        XCTAssertLessThan(window.frame.width, 900)
+        XCTAssertLessThanOrEqual(app.buttons["notes.delete.1"].firstMatch.frame.maxX, window.frame.maxX)
+        XCTAssertTrue(finish.isHittable)
+
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(surface.waitForNonExistence(timeout: 5), "Closing shouldn't ask to save the image")
+        _ = try await NSWorkspace.shared.open([url], withApplicationAt: target, configuration: .init())
+        XCTAssertTrue(waitFor(imageNote, labelContains: "Too heavy"), app.debugDescription)
+        XCTAssertTrue(waitFor(markNote, labelContains: "Make this\nrounder"))
+
+        // Delete and undo.
+        app.buttons["notes.delete.1"].firstMatch.click()
+        XCTAssertTrue(markNote.waitForNonExistence(timeout: 3))
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(waitFor(markNote, labelContains: "Make this\nrounder"))
+
+        app.typeKey("e", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.descendants(matching: .any)["capture.banner"].firstMatch.waitForExistence(timeout: 5))
+        let export = try loadExport(workDirectory.appending(path: "Circle Feedback.json"))
+        XCTAssertEqual((export["writtenNote"] as? [String: Any])?["text"] as? String, "Too heavy")
+        let marks = try XCTUnwrap(export["marks"] as? [[String: Any]])
+        XCTAssertEqual(marks.count, 1)
+        XCTAssertEqual((marks[0]["note"] as? [String: Any])?["text"] as? String, "Make this\nrounder")
+        XCTAssertNil(marks[0]["audioTimeSeconds"])
+        XCTAssertTrue(waitFor(surface, labelContains: "0 marks"))
+        attachScreenshot(app, name: "Typed notes saved")
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(surface.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testTypingInABatchNoteNeverTriggersShortcuts() async throws {
+        let app = try await openSavedBatch(["One.png", "Two.jpg", "Three.png"])
+        let surface = app.descendants(matching: .any)["video.surface"].firstMatch
+        let filename = app.staticTexts["batch.filename"].firstMatch
+        let count = app.staticTexts["batch.count"].firstMatch
+        let markNote = app.textViews["notes.mark.1"].firstMatch
+        let imageNote = app.textViews["notes.image"].firstMatch
+        XCTAssertTrue(waitFor(filename, labelContains: "One.png"))
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))
+            .click(forDuration: 0.2, thenDragTo: surface.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)))
+        XCTAssertTrue(markNote.waitForExistence(timeout: 3), app.debugDescription)
+        app.typeKey("a", modifierFlags: [])
+        app.typeKey("x", modifierFlags: [])
+        app.typeKey(.downArrow, modifierFlags: [])
+        app.typeKey(.upArrow, modifierFlags: [])
+        app.typeKey(.downArrow, modifierFlags: [])
+        app.typeKey("a", modifierFlags: [])
+        XCTAssertTrue(waitFor(markNote, labelContains: "axa"), app.debugDescription)
+        XCTAssertTrue(waitFor(filename, labelContains: "One.png"))
+        XCTAssertTrue(waitFor(count, labelContains: "0 of 3 approved · 0 excluded"))
+        attachScreenshot(app, name: "Typed note in a batch")
+
+        // Escape gives the keyboard back to the review.
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor(filename, labelContains: "Two.jpg"))
+        XCTAssertFalse(markNote.exists)
+        XCTAssertTrue(waitFor(surface, labelContains: "0 marks"))
+        imageNote.click()
+        app.typeText("ax")
+        app.staticTexts["batch.row.0"].firstMatch.click()
+        XCTAssertTrue(waitFor(markNote, labelContains: "axa"))
+        XCTAssertFalse(waitFor(imageNote, labelContains: "ax", timeout: 1))
+        XCTAssertEqual(app.images.matching(NSPredicate(format: "label == 'Has notes'")).count, 2)
+        app.typeKey("a", modifierFlags: [])
+        XCTAssertTrue(waitFor(count, labelContains: "1 of 3 approved"))
+        XCTAssertTrue(waitFor(imageNote, labelContains: "ax"))
+
+        // Hiding and showing the notes.
+        app.typeKey("i", modifierFlags: [.control, .command])
+        XCTAssertTrue(imageNote.waitForNonExistence(timeout: 3))
+        attachScreenshot(app, name: "Batch without notes")
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(markNote.waitForExistence(timeout: 3), "A new mark opens the notes")
+        app.typeText("Here")
+        XCTAssertTrue(waitFor(markNote, labelContains: "Here"))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(count.waitForNonExistence(timeout: 5))
+    }
+
     @MainActor
     private func openVideo(at url: URL, in app: XCUIApplication) {
         // DocumentGroup shows the Open panel at launch; open it from the File menu otherwise.

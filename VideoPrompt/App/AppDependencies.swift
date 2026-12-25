@@ -69,6 +69,16 @@ enum AppDependencies {
         return URL.applicationSupportDirectory.appending(path: "VideoPrompt/Image Batches", directoryHint: .isDirectory)
     }
 
+    /// Unfinished reviews of single images.
+    static var imageReviewDirectory: URL {
+        #if DEBUG
+        if isUITesting {
+            return FileManager.default.temporaryDirectory.appending(path: "VideoPromptUITesting/Image Reviews", directoryHint: .isDirectory)
+        }
+        #endif
+        return URL.applicationSupportDirectory.appending(path: "VideoPrompt/Image Reviews", directoryHint: .isDirectory)
+    }
+
     static let microphones = MicrophoneSettings(defaults: settingsDefaults)
 
     static func makeRecorder(destination: URL? = nil) -> any AudioRecording {

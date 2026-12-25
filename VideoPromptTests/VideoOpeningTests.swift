@@ -91,26 +91,27 @@ struct StillImageTests {
         #expect(source.isStillImage)
         #expect(metadata.duration == 0)
         let recorder = ManualClockRecorder()
-        let model = VideoWindowModel(source: source, recorder: recorder,
-            transcriptionFactory: StubTranscription(.success(TranscriptionOutput(locale: "en_US", segments: [
-                TranscribedSegment(text: "Move this here.", start: 0, end: 4)
-            ]))),
-            frameIndexBuilder: { _ in Issue.record("Still images should not be indexed"); throw FrameIndexError.noFrames })
+        let snapshot = try await BatchStore.openImage(url, in: media.directory.appending(path: "Reviews"))
+        let model = ImageBatchModel(snapshot: snapshot, makeRecorder: { destination in
+            recorder.destination = destination
+            return recorder
+        }, factory: StubTranscription(.success(TranscriptionOutput(locale: "en_US", segments: [
+            TranscribedSegment(text: "Move this here.", start: 0, end: 4)
+        ]))))
         defer { model.close() }
-        #expect(model.playback == nil)
-        #expect(model.beginMark() == nil)
-        await model.capture.beginRecording()
+        await model.beginRecording()
         recorder.currentTime = 1
         let point = try #require(model.beginMark())
-        model.commitMark(.point(NormalizedPoint(x: 0.2, y: 0.3)), anchor: point)
+        model.commitMark(.point(NormalizedPoint(x: 0.2, y: 0.3)), anchor: point, image: 0, takeID: model.liveTakeID)
         recorder.currentTime = 2
         let rect = try #require(model.beginMark())
-        model.commitMark(.rectangle(NormalizedRect(x: 0.4, y: 0.5, width: 0.2, height: 0.3)), anchor: rect)
-        #expect(model.visibleMarks.count == 2)
+        model.commitMark(.rectangle(NormalizedRect(x: 0.4, y: 0.5, width: 0.2, height: 0.3)), anchor: rect,
+                         image: 0, takeID: model.liveTakeID)
+        #expect(model.marks(for: 0).count == 2)
         recorder.currentTime = 4
-        model.capture.finishReview()
-        await model.capture.waitForFinalization()
-        let saved = try #require(model.capture.lastSavedURL)
+        model.finishReview()
+        try #require(await waitUntil { model.savedFile != nil })
+        let saved = try #require(model.savedFile)
         #expect(saved.lastPathComponent == "Design Feedback.json")
         let exported = try FeedbackExport.decoder().decode(FeedbackExport.self, from: Data(contentsOf: saved))
         #expect(exported.source.mediaType == "image")

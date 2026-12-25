@@ -1,56 +1,16 @@
 import AVFAudio
+import CryptoKit
 import Foundation
-
-/// Indices refer to the immutable, ordered image list in the batch document.
-nonisolated struct BatchProgress: Codable, Equatable, Sendable {
-    var selection = 0
-    var approved: Set<Int> = []
-    var takes: [Take] = []
-
-    var excluded: Set<Int> = []
-
-    init() {}
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        selection = try fields.decode(Int.self, forKey: .selection)
-        approved = try fields.decode(Set<Int>.self, forKey: .approved)
-        excluded = try fields.decodeIfPresent(Set<Int>.self, forKey: .excluded) ?? []
-        takes = try fields.decode([Take].self, forKey: .takes)
-    }
-
-    struct Take: Codable, Equatable, Sendable, Identifiable {
-        let id: UUID
-        let startedAt: Date
-        var visits: [Visit]
-        var marks: [ImageMark] = []
-        /// Nil only while the microphone is live. Each take has its own audio clock.
-        var duration: Double?
-    }
-
-    struct Visit: Codable, Equatable, Sendable {
-        let image: Int
-        let time: Double
-    }
-
-    struct ImageMark: Codable, Equatable, Sendable {
-        let image: Int
-        let mark: Mark
-    }
-}
-
-nonisolated struct BatchSnapshot: Sendable {
-    let store: BatchStore
-    let images: [BatchImage]
-    var progress: BatchProgress
-    var transcripts: [UUID: TranscriptionOutput]
-}
 
 /// The small .vpbatch document stays at a stable URL for File > Open Recent.
 /// Progress and each take live beside it in an app-owned directory. Navigation never
 /// rewrites old transcripts or touches the source images.
+///
+/// A single image has no document. Its directory is named after the image's path, and only
+/// exists while there is unfinished feedback.
 nonisolated struct BatchStore: Sendable {
     let directory: URL
+    var isSingleImage = false
     private let writes = DispatchQueue(label: "app.amorfati.VideoPrompt.batch-progress", qos: .utility)
     private var progressURL: URL { directory.appending(path: "Progress.json") }
 
@@ -86,37 +46,66 @@ nonisolated struct BatchStore: Sendable {
               UUID(uuidString: directory.lastPathComponent) != nil else {
             throw CocoaError(.fileReadNoPermission)
         }
-        let store = BatchStore(directory: directory)
-        let decoder = JSONDecoder()
-        let images = try decoder.decode([BatchImage].self, from: Data(contentsOf: url))
-        var progress = BatchProgress()
-        if FileManager.default.fileExists(atPath: store.progressURL.path(percentEncoded: false)) {
-            progress = try decoder.decode(BatchProgress.self, from: Data(contentsOf: store.progressURL))
+        let images = try JSONDecoder().decode([BatchImage].self, from: Data(contentsOf: url))
+        guard images.allSatisfy({ $0.url.isFileURL && $0.width > 0 && $0.height > 0 }) else {
+            throw CocoaError(.fileReadCorruptFile)
         }
-        guard images.indices.contains(progress.selection), progress.approved.isSubset(of: images.indices),
-              progress.excluded.isSubset(of: images.indices), progress.excluded.isDisjoint(with: progress.approved),
-              images.allSatisfy({ $0.url.isFileURL && $0.width > 0 && $0.height > 0 }),
-              Set(progress.takes.map(\.id)).count == progress.takes.count,
-              progress.takes.allSatisfy({ take in
-                  take.visits.first?.time == 0 && take.visits.allSatisfy { images.indices.contains($0.image) }
-                      && take.marks.allSatisfy { images.indices.contains($0.image) }
-              }) else { throw CocoaError(.fileReadCorruptFile) }
+        return try BatchStore(directory: directory).restore(images)
+    }
+
+    /// Opens the unfinished review of one image, or an empty one. Nothing is written until
+    /// there is feedback to keep.
+    @concurrent
+    static func openImage(_ url: URL, in root: URL) async throws -> BatchSnapshot {
+        let image = try BatchImage(url: url)
+        return try BatchStore(directory: imageDirectory(url, in: root), isSingleImage: true).restore([image])
+    }
+
+    /// Renames an image's unreadable review, so a new one can start without deleting it.
+    static func setAside(_ url: URL, in root: URL) throws {
+        let directory = imageDirectory(url, in: root)
+        try FileManager.default.moveItem(at: directory, to: directory.appendingPathExtension("damaged-\(UUID().uuidString)"))
+    }
+
+    private static func imageDirectory(_ url: URL, in root: URL) -> URL {
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+        let name = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+        return root.appending(path: name, directoryHint: .isDirectory)
+    }
+
+    private func restore(_ images: [BatchImage]) throws -> BatchSnapshot {
+        let decoder = JSONDecoder()
+        var progress = BatchProgress()
+        if FileManager.default.fileExists(atPath: progressURL.path(percentEncoded: false)) {
+            progress = try decoder.decode(BatchProgress.self, from: Data(contentsOf: progressURL))
+        }
+        guard progress.isValid(imageCount: images.count) else { throw CocoaError(.fileReadCorruptFile) }
 
         var transcripts: [UUID: TranscriptionOutput] = [:]
         for index in progress.takes.indices {
             let take = progress.takes[index]
-            let transcript = store.transcriptURL(take.id)
+            let transcript = transcriptURL(take.id)
             if FileManager.default.fileExists(atPath: transcript.path(percentEncoded: false)) {
                 transcripts[take.id] = try decoder.decode(TranscriptionOutput.self, from: Data(contentsOf: transcript))
             }
             if take.duration == nil {
                 // Recover a recording interrupted between a checkpoint and a normal pause.
-                let audio = try? AVAudioFile(forReading: store.audioURL(take.id))
+                let audio = try? AVAudioFile(forReading: audioURL(take.id))
                 let length = audio.map { Double($0.length) / $0.fileFormat.sampleRate } ?? 0
                 progress.takes[index].duration = max(length, take.visits.last?.time ?? 0, take.marks.last?.mark.anchor.recordingTime ?? 0)
             }
         }
-        return BatchSnapshot(store: store, images: images, progress: progress, transcripts: transcripts)
+        return BatchSnapshot(store: self, images: images, progress: progress, transcripts: transcripts)
+    }
+
+    /// The recorder writes into the directory before the first autosave does.
+    func prepareForRecording() throws {
+        if isSingleImage { try writes.sync(execute: createDirectory) }
+    }
+
+    private func createDirectory() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
     }
 
     func autosave(_ progress: BatchProgress, completion: @escaping @MainActor @Sendable (String?) -> Void) {
@@ -137,6 +126,15 @@ nonisolated struct BatchStore: Sendable {
     }
 
     private func write(_ progress: BatchProgress) throws {
+        if isSingleImage {
+            guard !progress.isEmpty else {
+                do {
+                    try FileManager.default.removeItem(at: directory)
+                } catch CocoaError.fileNoSuchFile {}
+                return
+            }
+            try createDirectory()
+        }
         try JSONEncoder().encode(progress).write(to: progressURL, options: .atomic)
     }
 
