@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import ImageIO
+import SwiftUI
 import Testing
 import UniformTypeIdentifiers
 @testable import VideoPrompt
@@ -216,6 +217,45 @@ struct WrittenNotesTests {
             + take.split(.init(text: "Last", start: 9.5, end: 10.2), offset: 20)
         #expect(parts.map(\.segment.end) == [30, 30])
         #expect(parts[0].segment.words.map(\.end) == [30])
+    }
+
+    @Test func typingInTheMiddleOfANoteKeepsTheCursorThere() async throws {
+        let media = try TestMedia()
+        let doc = try await batch(in: media.directory)
+        let model = window(try await BatchStore.open(doc, in: media.directory))
+        defer { model.close() }
+        model.setImageNote("image", for: 0)
+        try place(0.1, on: model, note: "first")
+        try place(0.2, on: model, note: "second")
+        model.markToEdit = nil
+
+        let host = NSWindow(contentRect: CGRect(x: -5000, y: 0, width: 300, height: 600), styleMask: [.borderless],
+                            backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let view = NSHostingView(rootView: NotesSidebar(model: model))
+        host.contentView = view
+        host.orderFrontRegardless()
+        func editors(in view: NSView) -> [NSTextView] {
+            view.subviews.flatMap { ($0 as? NSTextView).map { [$0] } ?? editors(in: $0) }.filter(\.isEditable)
+        }
+        try #require(await waitUntil { editors(in: view).count == 3 })
+
+        for original in ["image", "first", "second"] {
+            let editor = try #require(editors(in: view).first { $0.string == original })
+            host.makeFirstResponder(editor)
+            try await Task.sleep(for: .milliseconds(50))
+            editor.setSelectedRange(NSRange(location: 2, length: 0))
+            for (offset, letter) in ["X", "Y", "Z"].enumerated() {
+                editor.insertText(letter, replacementRange: NSRange(location: NSNotFound, length: 0))
+                // Let SwiftUI pass the change around.
+                try await Task.sleep(for: .milliseconds(50))
+                #expect(editor.selectedRange() == NSRange(location: 3 + offset, length: 0), "\(original), \(letter)")
+            }
+            #expect(editor.string == original.prefix(2) + "XYZ" + original.dropFirst(2))
+        }
+        #expect(model.imageNote(for: 0) == "imXYZage")
+        #expect(model.reviewMarks(for: 0).map(\.note) == ["fiXYZrst", "seXYZcond"])
     }
 
     // MARK: Single images

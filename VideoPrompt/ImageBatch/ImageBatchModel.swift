@@ -176,6 +176,8 @@ final class ImageBatchModel: RecordingSession {
         didEdit()
     }
 
+    func note(forMark id: UUID) -> String { entry(forMark: id)?.note?.text ?? "" }
+
     func setNote(_ text: String, forMark id: UUID) {
         guard canEdit else { return }
         let note = text.isEmpty ? nil : TypedNote(text: text, audioTime: elapsed)
@@ -192,9 +194,7 @@ final class ImageBatchModel: RecordingSession {
     }
 
     func beginEditing(mark id: UUID) {
-        let entry = placedIndex(id).map { progress.placedMarks[$0].entry }
-            ?? spokenIndex(id).map { progress.takes[$0.take].marks[$0.mark] }
-        guard let entry else { return }
+        guard let entry = entry(forMark: id) else { return }
         editing = (id, entry.note?.text ?? "")
         selectedMark = id
     }
@@ -236,6 +236,11 @@ final class ImageBatchModel: RecordingSession {
             model.undoManager?.registerUndo(withTarget: model) { $0.deleteMark(id) }
         }
         undoManager.setActionName("Delete Note")
+    }
+
+    private func entry(forMark id: UUID) -> BatchProgress.ImageMark? {
+        placedIndex(id).map { progress.placedMarks[$0].entry }
+            ?? spokenIndex(id).map { progress.takes[$0.take].marks[$0.mark] }
     }
 
     private func placedIndex(_ id: UUID) -> Int? { progress.placedMarks.firstIndex { $0.entry.mark.id == id } }
